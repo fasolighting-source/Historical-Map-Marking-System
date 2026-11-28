@@ -14,7 +14,6 @@ interface EventEditorModalProps {
   hidden: boolean
   onPick: PickDrawing
   onClose: () => void
-  onSaved: () => void
 }
 
 const SOURCE_FIELDS = [
@@ -91,7 +90,6 @@ export default function EventEditorModal({
   initial,
   date, firstDrawing, onPick, hidden,
   onClose,
-  onSaved,
 }: EventEditorModalProps) {
   const [draft, setDraft] = useState<Draft>(() =>
     initial
@@ -202,7 +200,6 @@ export default function EventEditorModal({
     setSaving(true)
     try {
       await saveEvent(ev)
-      onSaved()
       onClose()
     } catch (error) {
       setSaveError('保存失败。' + (error as Error).message)

@@ -1,20 +1,29 @@
 {
   "name": "historical-map",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
+  "description": "支持离线地图、时间轴、历史事件与独立标记的桌面应用",
+  "main": "desktop/main.cjs",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "type": "module",
   "scripts": {
+    "postinstall": "install-electron",
     "dev": "vite",
     "test": "node --test",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "build:desktop": "tsc && vite build --mode desktop",
+    "preview": "vite preview",
+    "desktop": "npm run build:desktop && electron .",
+    "desktop:pack": "node scripts/export-desktop.mjs --dir",
+    "desktop:build": "node scripts/export-desktop.mjs",
+    "test:desktop": "node scripts/smoke-desktop.mjs"
   },
   "dependencies": {
-    "@protomaps/basemaps": "^5.7.2",
     "dexie": "^4.0.8",
     "dexie-react-hooks": "^1.1.7",
     "leaflet": "^1.9.4",
-    "pmtiles": "^4.5.0",
     "protomaps-leaflet": "^5.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -25,6 +34,9 @@
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "playwright": "1.65.1",
     "typescript": "^5.5.4",
     "vite": "^5.4.3"
   }

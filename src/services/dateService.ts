@@ -84,11 +84,6 @@ export function formatDateRange(start: HistoricalDate, end: HistoricalDate): str
   return `${s} – ${e}`
 }
 
-/** 生成一个公历年份对应的 HistoricalDate（year 精度） */
-export function yearDate(year: number): HistoricalDate {
-  return { year, precision: 'year' }
-}
-
 export function formatCurrentTime(time: CurrentTime): string {
   return formatDate({ ...time, precision: time.day != null ? 'day' : time.month != null ? 'month' : 'year' })
 }

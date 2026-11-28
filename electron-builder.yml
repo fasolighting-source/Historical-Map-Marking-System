@@ -1,0 +1,37 @@
+appId: org.historicalmap.desktop
+productName: 历史地图标记系统
+asar: true
+electronDist: node_modules/electron/dist
+directories:
+  output: ../程序导出/历史标记系统-版本V${version}/安装版
+files:
+  - desktop/**/*.cjs
+  - desktop/icon.png
+  - dist/index.html
+  - dist/assets/**/*
+  - package.json
+  - '!node_modules/**/*'
+extraResources:
+  - from: public/world_z8.pmtiles
+    to: maps/world_z8.pmtiles
+extraFiles:
+  - from: desktop/使用说明.txt
+    to: 使用说明.txt
+win:
+  icon: desktop/icon.ico
+  target:
+    - target: nsis
+      arch: x64
+  artifactName: 历史地图标记系统-${version}-安装.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 历史地图标记系统
+  deleteAppDataOnUninstall: false
+  installerLanguages:
+    - zh_CN
+  language: '2052'
+  runAfterFinish: false

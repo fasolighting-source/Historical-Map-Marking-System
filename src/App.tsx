@@ -40,6 +40,9 @@ export default function App() {
     async function checkBackup() {
       try {
         await automaticBackup()
+        if (window.historyDesktop) {
+          await window.historyDesktop.saveDailyBackup(await exportAll())
+        }
         if (active) setBackupError(null)
       } catch (error) {
         if (active) setBackupError(`自动备份失败。${(error as Error).message}`)
@@ -94,6 +97,12 @@ export default function App() {
       alert('导出失败：' + (err as Error).message)
     }
   }
+
+  useEffect(() => {
+    const onDesktopExport = () => { void handleExport() }
+    window.addEventListener('history-desktop-export', onDesktopExport)
+    return () => window.removeEventListener('history-desktop-export', onDesktopExport)
+  }, [])
 
   return (
     <div className="app-shell">
@@ -179,7 +188,6 @@ export default function App() {
           onPick={requestDrawing}
           hidden={!!request}
           onClose={() => setEditor(null)}
-          onSaved={() => {}}
         />
       )}
       {editor?.kind === 'annotation' && <AnnotationEditor mark={editor.mark} existing={editor.existing}

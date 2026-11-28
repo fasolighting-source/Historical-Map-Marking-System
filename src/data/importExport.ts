@@ -161,10 +161,6 @@ export async function mergeImport(file: ParsedEventFile, reviewedConflicts?: Imp
   })
 }
 
-export async function importJSON(text: string) {
-  return mergeImport(parseEventFile(text))
-}
-
 export async function restoreImport(file: ParsedEventFile): Promise<number> {
   if (!file.isBackup) throw new Error('完整恢复需要本系统导出的 JSON 备份')
   if (file.invalid > 0 || file.duplicates > 0) {

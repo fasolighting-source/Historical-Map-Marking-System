@@ -18,10 +18,6 @@ export async function listEvents(): Promise<{ events: HistoricalEvent[]; invalid
   return { events, invalidCount: all.length - events.length }
 }
 
-export async function getEvent(id: string): Promise<HistoricalEvent | undefined> {
-  return readStoredEvent(await db.events.get(id))
-}
-
 export async function saveEvent(ev: HistoricalEvent): Promise<HistoricalEvent> {
   const now = Date.now()
   if (!ev.createdAt) ev.createdAt = now
@@ -32,10 +28,6 @@ export async function saveEvent(ev: HistoricalEvent): Promise<HistoricalEvent> {
 
 export async function deleteEvent(id: string): Promise<void> {
   await db.events.delete(id)
-}
-
-export async function countEvents(): Promise<number> {
-  return db.events.count()
 }
 
 /** 全局搜索：名称 / 别名 / 地点 / 摘要 / 详细介绍 / 标签 / 来源 */
@@ -57,12 +49,6 @@ export function searchEvents(events: HistoricalEvent[], query: string): Historic
       .toLowerCase()
     return haystack.includes(k)
   })
-}
-
-/** 按分类过滤 */
-export function filterByCategory(events: HistoricalEvent[], category?: string): HistoricalEvent[] {
-  if (!category || category === 'all') return events
-  return events.filter((ev) => ev.category === category)
 }
 
 /** 批量删除事件 */

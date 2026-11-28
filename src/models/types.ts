@@ -107,8 +107,6 @@ export const CATEGORIES = [
   'other',
 ] as const
 
-export type Category = (typeof CATEGORIES)[number]
-
 export const CATEGORY_LABELS: Record<string, string> = {
   politics: '政治',
   military: '军事',
