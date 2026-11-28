@@ -9,16 +9,21 @@
   },
   "type": "module",
   "scripts": {
-    "postinstall": "install-electron",
+    "postinstall": "install-electron && node scripts/map-assets.mjs prepare",
+    "predev": "node scripts/map-assets.mjs prepare",
     "dev": "vite",
     "test": "node --test",
+    "prebuild": "node scripts/map-assets.mjs prepare",
     "build": "tsc && vite build",
+    "prebuild:desktop": "node scripts/map-assets.mjs prepare",
     "build:desktop": "tsc && vite build --mode desktop",
     "preview": "vite preview",
     "desktop": "npm run build:desktop && electron .",
     "desktop:pack": "node scripts/export-desktop.mjs --dir",
     "desktop:build": "node scripts/export-desktop.mjs",
-    "test:desktop": "node scripts/smoke-desktop.mjs"
+    "test:desktop": "node scripts/smoke-desktop.mjs",
+    "map:prepare": "node scripts/map-assets.mjs prepare",
+    "map:split": "node scripts/map-assets.mjs split"
   },
   "dependencies": {
     "dexie": "^4.0.8",

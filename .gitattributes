@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Preserve map fragments byte-for-byte on every platform.
+map-data/world_z8/*.bin binary

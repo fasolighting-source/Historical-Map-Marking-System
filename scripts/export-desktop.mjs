@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { build as buildRenderer } from 'vite'
 import builder from 'electron-builder'
 import { assertExportBoundary, desktopExportPaths, finalizeDesktopExport } from './export-layout.mjs'
+import { ensureMap } from './map-assets.mjs'
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url))
 const args = process.argv.slice(2)
@@ -24,7 +25,7 @@ function run(executable, args) {
 }
 
 await assertExportBoundary(paths)
-await fs.access(path.join(projectRoot, 'public', 'world_z8.pmtiles'))
+await ensureMap(projectRoot)
 await run(process.execPath, [path.join(projectRoot, 'node_modules/typescript/bin/tsc'), '--noEmit'])
 await buildRenderer({ root: projectRoot, mode: 'desktop' })
 await fs.mkdir(paths.installerDirectory, { recursive: true })

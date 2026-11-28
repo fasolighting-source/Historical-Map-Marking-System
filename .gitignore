@@ -135,5 +135,5 @@ dist
 .yarn/install-state.gz
 .pnp.*
 
-# Offline map data is distributed separately from Git source history.
+# The complete map is generated from the tracked map-data/world_z8 parts.
 /public/*.pmtiles
