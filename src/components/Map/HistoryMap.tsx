@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import { leafletLayer } from 'protomaps-leaflet'
-import type { CalendarDay, HistoricalEvent, MapAnnotation, MapDrawing, MapPoint } from '../../models/types'
+import type { CalendarRange, HistoricalEvent, MapAnnotation, MapDrawing, MapPoint } from '../../models/types'
 import { categoryColor, categoryLabel } from '../../models/types'
-import { formatDateRange, isActiveAt } from '../../services/dateService'
+import { formatDateRange, isActiveDuring } from '../../services/dateService'
 import type { MapBounds } from '../../services/mapRegions'
 import { addDrawing, type MapFeature } from './drawingLayers'
 
@@ -15,7 +15,7 @@ const WORLD_BOUNDS: MapBounds = [[-85, -180], [85, 180]]
 interface HistoryMapProps {
   events: HistoricalEvent[]
   annotations: MapAnnotation[]
-  currentTime: CalendarDay
+  period: CalendarRange
   target?: MapTarget
   sketch: MapDrawing | null
   onSelectEvent: (id: string) => void
@@ -56,7 +56,7 @@ function makeEventCards(events: HistoricalEvent[], onSelect: (id: string) => voi
 }
 
 
-export default function HistoryMap({ events, annotations, currentTime, target, sketch, onSelectEvent, onSelectAnnotation, onMapClick }: HistoryMapProps) {
+export default function HistoryMap({ events, annotations, period, target, sketch, onSelectEvent, onSelectAnnotation, onMapClick }: HistoryMapProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const markerLayerRef = useRef<L.LayerGroup | null>(null)
@@ -78,8 +78,10 @@ export default function HistoryMap({ events, annotations, currentTime, target, s
       minZoom: 0,
       maxZoom: 13,
       worldCopyJump: true,
-      zoomControl: true,
+      zoomControl: false,
     })
+
+    L.control.zoom({ position: 'topright', zoomInTitle: '放大地图', zoomOutTitle: '缩小地图' }).addTo(map)
 
     // 离线矢量底图：读取本地 PMTiles 文件
     const baseLayer = leafletLayer({
@@ -118,8 +120,8 @@ export default function HistoryMap({ events, annotations, currentTime, target, s
   useEffect(() => {
     const map = mapRef.current, layer = markerLayerRef.current
     if (!map || !layer) return
-    const activeEvents = events.filter((r) => isActiveAt(r.startDate, r.endDate, currentTime))
-    const activeAnnotations = annotations.filter((r) => isActiveAt(r.startDate, r.endDate, currentTime))
+    const activeEvents = events.filter((r) => isActiveDuring(r.startDate, r.endDate, period))
+    const activeAnnotations = annotations.filter((r) => isActiveDuring(r.startDate, r.endDate, period))
     const prev = displayed.current
     if (prev && prev.events.length === activeEvents.length && prev.annotations.length === activeAnnotations.length
       && activeEvents.every((r, i) => r === prev.events[i]) && activeAnnotations.every((r, i) => r === prev.annotations[i])) return
@@ -203,7 +205,7 @@ export default function HistoryMap({ events, annotations, currentTime, target, s
       }, { maxWidth: 248 })
       features.current.set('annotation:' + mark.id, feature)
     }
-  }, [events, annotations, currentTime])
+  }, [events, annotations, period])
 
   useEffect(() => {
     const map = mapRef.current
