@@ -92,6 +92,16 @@ export interface CalendarDay {
   day: number
 }
 
+export interface CalendarRange {
+  start: CalendarDay
+  end: CalendarDay
+}
+
+export interface TimeSelection {
+  mode: 'point' | 'period'
+  years: number
+}
+
 // 分类定义
 export const CATEGORIES = [
   'politics',
