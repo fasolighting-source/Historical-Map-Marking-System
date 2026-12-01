@@ -32,7 +32,10 @@ export interface MapDrawing {
   points: MapPoint[]
 }
 
+export interface Notebook { id: string; name: string }
+
 export interface MapAnnotation {
+  notebookId?: string
   id: string
   title: string
   startDate: HistoricalDate
@@ -62,12 +65,15 @@ export interface Source {
 
 // 历史事件
 export interface HistoricalEvent {
+  notebookId?: string
   id: string
   title: string
   aliases?: string[]
   startDate: HistoricalDate
   endDate: HistoricalDate
   locations: HistoricalLocation[]
+  /** 旧库中超出地理范围的原始地点，仅供查阅与补录。 */
+  pendingLocations?: HistoricalLocation[]
   drawings?: MapDrawing[]
   category?: string
   tags: string[]

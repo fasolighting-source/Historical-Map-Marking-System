@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { BookContext, BookSelect } from './Notebooks'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { AUTO_BACKUP_LIMIT, getBackup, listBackups, restoreLocalBackup } from '../data/backupService'
 import {
@@ -17,6 +18,9 @@ interface DataManagerProps {
 }
 
 export default function DataManager({ events, annotationCount, file, backupError, onChooseFile, onClose }: DataManagerProps) {
+  const { active, books } = useContext(BookContext)
+  const [target, setTarget] = useState(active)
+  const targetName = books.find(b => b.id === target)?.name ?? ''
   const backups = useLiveQuery(listBackups, []) ?? []
   const [preview, setPreview] = useState<{ file: ParsedEventFile; conflicts: ImportConflict[] } | null>(null)
   const [replace, setReplace] = useState(false)
@@ -46,6 +50,10 @@ export default function DataManager({ events, annotationCount, file, backupError
     void (async () => {
       try {
         const parsed = parseEventFile(await file.text())
+        if (parsed.scope !== 'all') {
+          parsed.events = parsed.events.map(row => ({ ...row, notebookId: target }))
+          parsed.annotations = parsed.annotations?.map(row => ({ ...row, notebookId: target }))
+        }
         const conflicts = await inspectImport(parsed)
         if (active) setPreview({ file: parsed, conflicts })
       } catch (error) {
@@ -55,7 +63,7 @@ export default function DataManager({ events, annotationCount, file, backupError
       }
     })()
     return () => { active = false }
-  }, [file])
+  }, [file, target])
 
   async function perform(action: () => Promise<string>) {
     setWriting(true)
@@ -73,15 +81,15 @@ export default function DataManager({ events, annotationCount, file, backupError
     if (!preview) return
     if (replace && !confirm(`用文件版本替换 ${preview.conflicts.length} 条同 ID 的本地记录？系统会先保存一份操作前备份。`)) return
     void perform(async () => {
-      const result = await mergeImport(preview.file, replace ? preview.conflicts : undefined)
+      const result = await mergeImport({ ...preview.file, notebooks: preview.file.scope === 'all' ? preview.file.notebooks : undefined }, replace ? preview.conflicts : undefined)
       setPreview(null)
       return `已新增 ${result.imported} 条，替换 ${result.replaced} 条，跳过重复 ID ${result.duplicates} 条和无效记录 ${result.invalid} 条。`
     })
   }
 
-  function recover(count: number, marks: number | undefined, restore: () => Promise<number>) {
+  function recover(label: string, count: number, marks: number | undefined, restore: () => Promise<number>) {
     const scope = marks === undefined ? '旧版备份只恢复事件，现有独立标记将保留。' : `备份中有 ${marks} 个独立标记，也将一并恢复。`
-    if (!confirm(`将当前事件库替换为备份中的 ${count} 条事件？${scope}系统会先保存一份操作前备份。`)) return
+    if (!confirm(`将「${label}」替换为备份中的 ${count} 条事件？${scope}系统会先保存一份操作前备份。`)) return
     void perform(async () => {
       const restored = await restore()
       setPreview(null)
@@ -93,7 +101,7 @@ export default function DataManager({ events, annotationCount, file, backupError
     void perform(async () => {
       const snapshot = await getBackup(id)
       const date = new Date(snapshot.createdAt).toISOString()
-      downloadJSON(serializeBackup(snapshot.events, date, snapshot.annotations), `history-data-${date.slice(0, 10)}-${id}.json`)
+      downloadJSON(serializeBackup(snapshot.events, date, snapshot.annotations, snapshot.notebooks), `history-data-${date.slice(0, 10)}-${id}.json`)
       return '已导出本地备份。'
     })
   }
@@ -108,6 +116,7 @@ export default function DataManager({ events, annotationCount, file, backupError
           <button className="close-btn" aria-label="关闭数据管理" disabled={writing} onClick={onClose}>×</button>
         </div>
         <div className="modal-body data-body">
+          <p>当前统计范围 · {books.find(b => b.id === active)?.name ?? "总记事本"}</p>
           <dl className="data-stats">
             <div><dt>事件</dt><dd>{events.length}</dd></div>
             <div><dt>独立标记</dt><dd>{annotationCount}</dd></div>
@@ -121,11 +130,17 @@ export default function DataManager({ events, annotationCount, file, backupError
               <h4 id="import-heading">导入与完整恢复</h4>
               <button className="btn btn-ghost btn-sm" disabled={reading || writing} onClick={onChooseFile}>选择 JSON 文件</button>
             </div>
+            <BookSelect value={target} onChange={setTarget} label="单本或旧版资料的目标记事本" />
             {reading && <p role="status">正在检查文件…</p>}
             {preview && (
               <>
+                <p>{preview.file.scope === "all" ? "全部记事本 · " : "导入到 · " + (targetName || "请选择记事本")}{preview.file.notebooks?.map(b => b.name).join("、") && "（文件内：" + preview.file.notebooks.map(b => b.name).join("、") + "）"}</p>
                 <p className="data-filename">{file?.name}</p>
                 <p>文件含 {preview.file.events.length} 条事件、{preview.file.annotations?.length ?? 0} 个独立标记。可新增 {preview.file.events.length + (preview.file.annotations?.length ?? 0) - preview.conflicts.length} 条，同 ID {preview.conflicts.length} 条，文件内重复 {preview.file.duplicates} 条，无效 {preview.file.invalid} 条。</p>
+                {preview.file.locationWarnings && <details open className="import-location-notes">
+                  <summary>地点检查（{preview.file.locationWarnings.length}）</summary>
+                  <ul>{preview.file.locationWarnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>
+                </details>}
                 {preview.conflicts.length > 0 && (
                   <>
                     <ul className="import-conflicts" aria-label="同 ID 记录">
@@ -143,9 +158,9 @@ export default function DataManager({ events, annotationCount, file, backupError
                   </>
                 )}
                 <div className="data-actions">
-                  <button className="btn btn-primary btn-sm" disabled={writing} onClick={mergeSelected}>合并导入</button>
-                  <button className="btn btn-danger btn-sm" disabled={writing || !canRestore} onClick={() => recover(preview.file.events.length, preview.file.annotations?.length, () => restoreImport(preview.file))}>
-                    从文件完整恢复
+                  <button className="btn btn-primary btn-sm" disabled={writing || (preview.file.scope !== "all" && !target)} onClick={mergeSelected}>合并导入</button>
+                  <button className="btn btn-danger btn-sm" disabled={writing || !canRestore || (preview.file.scope !== "all" && !target)} onClick={() => recover(preview.file.scope === "all" ? "全部记事本" : targetName, preview.file.events.length, preview.file.annotations?.length, () => restoreImport(preview.file, target))}>
+                    {preview.file.scope === "all" ? "恢复全部记事本" : "恢复目标记事本"}
                   </button>
                 </div>
                 {!canRestore && <p className="data-note">完整恢复需要本系统导出的备份，且其中所有记录有效、ID 唯一。</p>}
@@ -168,7 +183,7 @@ export default function DataManager({ events, annotationCount, file, backupError
                     </div>
                     <div className="data-actions">
                       <button className="btn btn-ghost btn-sm" disabled={writing} onClick={() => download(backup.id)}>下载</button>
-                      <button className="btn btn-ghost btn-sm" disabled={writing} onClick={() => recover(backup.count, backup.annotationCount, () => restoreLocalBackup(backup.id))}>恢复</button>
+                      <button className="btn btn-ghost btn-sm" disabled={writing} onClick={() => recover(backup.allBooks ? "全部记事本" : targetName, backup.count, backup.annotationCount, () => restoreLocalBackup(backup.id, target))}>{backup.allBooks ? "恢复全部记事本" : "恢复到目标本"}</button>
                     </div>
                   </li>
                 ))}

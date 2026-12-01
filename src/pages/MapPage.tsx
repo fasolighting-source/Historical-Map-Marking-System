@@ -15,6 +15,8 @@ import { ALL_DATES } from '../services/timelineScale'
 import { MAP_REGIONS, withinRegion, type MapRegion } from '../services/mapRegions'
 
 interface MapPageProps {
+  scope: string
+  onSketchChange: (value: boolean) => void
   controlsHost: HTMLElement | null
   events: HistoricalEvent[]
   annotations: MapAnnotation[]
@@ -44,7 +46,7 @@ function matchesFilters(event: HistoricalEvent, filters: MapFilters): boolean {
     && (!filters.region || (!!location && withinRegion(location, filters.region)))
 }
 
-export default function MapPage({ controlsHost, events, annotations, currentTime, onTimeChange, timeSelection, onTimeSelectionChange, request, onDrawing, onCancelRequest, onEdit, onEditAnnotation }: MapPageProps) {
+export default function MapPage({ scope, onSketchChange, controlsHost, events, annotations, currentTime, onTimeChange, timeSelection, onTimeSelectionChange, request, onDrawing, onCancelRequest, onEdit, onEditAnnotation }: MapPageProps) {
   const [sketch, setSketch] = useState<MapDrawing | null>(null)
   const [owner, setOwner] = useState<DrawingOwner>('event')
   const [color, setColor] = useState(DEFAULT_INK)
@@ -52,6 +54,10 @@ export default function MapPage({ controlsHost, events, annotations, currentTime
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [mapTarget, setMapTarget] = useState<MapTarget>()
   const [searchParams, setSearchParams] = useSearchParams()
+  useEffect(() => {
+    setSketch(null); setSelectedId(null); setFilters(EMPTY_FILTERS); setMapTarget(undefined)
+  }, [scope])
+  useEffect(() => { onSketchChange(!!sketch); return () => onSketchChange(false) }, [sketch, onSketchChange])
   const period = useMemo(() => dateWindow(currentTime, timeSelection.mode === 'period' ? timeSelection.years : 0), [currentTime, timeSelection])
   const extent = useMemo(() => {
     let { min, max } = ALL_DATES

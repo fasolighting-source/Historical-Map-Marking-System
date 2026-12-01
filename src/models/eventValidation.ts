@@ -1,5 +1,7 @@
 import type { DatePrecision, HistoricalDate, HistoricalEvent, MapAnnotation } from './types'
 import { isDateRangeOrdered, isValidHistoricalDate } from '../services/dateService'
+import { inCoordinateRange } from '../services/locationService'
+import type { HistoricalLocation } from './types'
 import { isMapDrawing } from './drawings'
 
 const DATE_PRECISIONS: ReadonlySet<string> = new Set<DatePrecision>([
@@ -34,7 +36,7 @@ function isHistoricalDate(value: unknown): value is HistoricalDate {
     && isOptionalInteger(value.month, 12) && isOptionalInteger(value.day, 31)
 }
 
-function isLocation(value: unknown): boolean {
+function isLocation(value: unknown): value is HistoricalLocation {
   return isRecord(value) && typeof value.name === 'string'
     && isFiniteNumber(value.latitude) && isFiniteNumber(value.longitude)
 }
@@ -51,7 +53,8 @@ export function validateEvent(value: unknown): value is HistoricalEvent {
     && isHistoricalDate(value.startDate) && isHistoricalDate(value.endDate)
     && isValidHistoricalDate(value.startDate) && isValidHistoricalDate(value.endDate)
     && isDateRangeOrdered(value.startDate, value.endDate)
-    && Array.isArray(value.locations) && value.locations.every(isLocation)
+    && Array.isArray(value.locations) && value.locations.every((p) => isLocation(p) && inCoordinateRange(p.latitude, p.longitude))
+    && (value.pendingLocations === undefined || (Array.isArray(value.pendingLocations) && value.pendingLocations.every(isLocation)))
     && (value.drawings === undefined || (Array.isArray(value.drawings) && value.drawings.every(isMapDrawing)))
     && isStringArray(value.tags)
     && (value.aliases === undefined || isStringArray(value.aliases))
@@ -71,8 +74,19 @@ export function validateAnnotation(value: unknown): value is MapAnnotation {
     && isFiniteNumber(value.createdAt) && isFiniteNumber(value.updatedAt)
 }
 
-/** 旧版导入可能漏存标签。读取时补空数组，原始记录仍可原样导出。 */
+/** 旧记录与本系统备份共享兼容规则。始终保留原始越界坐标供查阅。 */
 export function readStoredEvent(value: unknown): HistoricalEvent | undefined {
-  const event = isRecord(value) && value.tags === undefined ? { ...value, tags: [] } : value
+  if (!isRecord(value)) return
+  let event = value
+  if (event.tags === undefined) event = { ...event, tags: [] }
+  if (event.locations === undefined) event = { ...event, locations: [] }
+  if (Array.isArray(event.locations) && event.locations.every(isLocation)) {
+    const pending = event.locations.filter((p) => !inCoordinateRange(p.latitude, p.longitude))
+    if (pending.length) {
+      if (event.pendingLocations !== undefined && !Array.isArray(event.pendingLocations)) return
+      event = { ...event, pendingLocations: [...(event.pendingLocations ?? []), ...pending],
+        locations: event.locations.filter((p) => inCoordinateRange(p.latitude, p.longitude)) }
+    }
+  }
   return validateEvent(event) ? event : undefined
 }

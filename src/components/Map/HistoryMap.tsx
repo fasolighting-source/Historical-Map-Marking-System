@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react'
 import L from 'leaflet'
 import { leafletLayer } from 'protomaps-leaflet'
 import type { CalendarRange, HistoricalEvent, MapAnnotation, MapDrawing, MapPoint } from '../../models/types'
-import { categoryColor, categoryLabel } from '../../models/types'
+import { categoryLabel } from '../../models/types'
 import { formatDateRange, isActiveDuring } from '../../services/dateService'
+import { showEventPoints, type EventSite } from './eventPointLayer'
 import type { MapBounds } from '../../services/mapRegions'
 import { addDrawing, type MapFeature } from './drawingLayers'
 
@@ -60,6 +61,7 @@ export default function HistoryMap({ events, annotations, period, target, sketch
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<L.Map | null>(null)
   const markerLayerRef = useRef<L.LayerGroup | null>(null)
+  const disposePoints = useRef<() => void>()
   const features = useRef(new Map<string, MapFeature>())
   const displayed = useRef<{ events: HistoricalEvent[]; annotations: MapAnnotation[] }>()
   const focusedId = useRef<string>()
@@ -109,6 +111,8 @@ export default function HistoryMap({ events, annotations, period, target, sketch
 
     return () => {
       resize.disconnect()
+      disposePoints.current?.()
+      disposePoints.current = undefined
       map.remove()
       mapRef.current = null
       markerLayerRef.current = null
@@ -126,6 +130,7 @@ export default function HistoryMap({ events, annotations, period, target, sketch
     if (prev && prev.events.length === activeEvents.length && prev.annotations.length === activeAnnotations.length
       && activeEvents.every((r, i) => r === prev.events[i]) && activeAnnotations.every((r, i) => r === prev.annotations[i])) return
     displayed.current = { events: activeEvents, annotations: activeAnnotations }
+    disposePoints.current?.()
     layer.clearLayers()
     features.current.clear()
 
@@ -140,8 +145,7 @@ export default function HistoryMap({ events, annotations, period, target, sketch
       }, { maxWidth: 248, maxHeight: 218 })
     }
 
-    type Site = { event: HistoricalEvent; point: MapPoint; drawing?: MapDrawing; primary: boolean }
-    const sites = new Map<string, Site[]>()
+    const sites: EventSite[] = []
     for (const event of activeEvents) {
       const drawings = event.drawings?.length ? event.drawings : [undefined]
       for (const [i, drawing] of drawings.entries()) {
@@ -152,36 +156,12 @@ export default function HistoryMap({ events, annotations, period, target, sketch
           bindEvents(feature, [event], event.title)
           if (i === 0) features.current.set('event:' + event.id, feature)
         } else {
-          const key = point.latitude + ',' + point.longitude
-          const site = { event, point, drawing, primary: i === 0 }
-          const group = sites.get(key)
-          if (group) group.push(site)
-          else sites.set(key, [site])
+          sites.push({ event, point, drawing, primary: i === 0 })
         }
       }
     }
 
-    for (const group of sites.values()) {
-      const { event, point, drawing } = group[0]
-      const records = [...new Map(group.map((site) => [site.event.id, site.event])).values()]
-      const grouped = records.length > 1
-      const label = grouped ? '同一坐标的 ' + records.length + ' 个事件' : event.title
-      let feature: MapFeature
-      if (!grouped && drawing) {
-        feature = addDrawing(map, layer, drawing, true, label)
-      } else {
-        const size = grouped ? 32 : 16
-        const dot = document.createElement('span')
-        dot.className = grouped ? 'hm-marker hm-marker-group' : 'hm-marker'
-        if (grouped) dot.textContent = records.length > 99 ? '99+' : String(records.length)
-        else dot.style.backgroundColor = categoryColor(event.category)
-        const icon = L.divIcon({ className: 'hm-marker-wrap', html: dot, iconSize: [size, size],
-          iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2] })
-        feature = L.marker([point.latitude, point.longitude], { icon, title: label }).addTo(layer)
-      }
-      bindEvents(feature, records, label)
-      for (const site of group) if (site.primary) features.current.set('event:' + site.event.id, feature)
-    }
+    disposePoints.current = showEventPoints(map, sites, features.current, bindEvents)
 
     for (const mark of activeAnnotations) {
       const feature = addDrawing(map, layer, mark.drawing, true, mark.title)
@@ -222,7 +202,7 @@ export default function HistoryMap({ events, annotations, period, target, sketch
       feature.openPopup(feature.getCenter())
     } else {
       map.setView([target.location.latitude, target.location.longitude], Math.max(6, map.getZoom()), { animate: false })
-      feature?.openPopup()
+      features.current.get(target.kind + ':' + target.id)?.openPopup()
     }
   }, [target])
 

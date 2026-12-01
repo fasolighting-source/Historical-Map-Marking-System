@@ -4,7 +4,7 @@ const path = require('node:path')
 function validateBackup(json) {
   if (typeof json !== 'string') throw new Error('备份内容必须为 JSON 文本')
   const data = JSON.parse(json)
-  if (!data || data.app !== 'historical-map' || data.version !== 2
+  if (!data || data.app !== 'historical-map' || (data.version !== 2 && !(data.version === 3 && data.scope === 'all' && Array.isArray(data.notebooks) && data.notebooks.length))
       || !Array.isArray(data.events) || !Array.isArray(data.annotations)) {
     throw new Error('备份内容不是有效的历史地图数据')
   }

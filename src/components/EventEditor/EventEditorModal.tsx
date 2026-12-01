@@ -1,3 +1,4 @@
+import { BookSelect, useOwner } from '../Notebooks'
 import { useState } from 'react'
 import type { CalendarDay, HistoricalEvent, MapDrawing, Source } from '../../models/types'
 import { CATEGORIES, CATEGORY_LABELS } from '../../models/types'
@@ -91,6 +92,7 @@ export default function EventEditorModal({
   date, firstDrawing, onPick, hidden,
   onClose,
 }: EventEditorModalProps) {
+  const [owner, setOwner] = useOwner(initial?.notebookId)
   const [draft, setDraft] = useState<Draft>(() =>
     initial
       ? draftFromEvent(initial)
@@ -163,8 +165,12 @@ export default function EventEditorModal({
       alert(INVALID_COORDINATES_MESSAGE)
       return
     }
+    if (hasLocation && !locationName) {
+      alert('请填写地点名称')
+      return
+    }
     const locations = coordinates
-      ? updatePrimaryLocation(originalLocations, { name: locationName || draft.title.trim(), ...coordinates })
+      ? updatePrimaryLocation(originalLocations, { name: locationName, ...coordinates })
       : originalLocations
     const drawings = coordinates ? alignFirstDrawing(draft.drawings, coordinates) : draft.drawings
     if (drawings?.some((drawing) => !isMapDrawing(drawing))) {
@@ -180,13 +186,15 @@ export default function EventEditorModal({
 
     const now = Date.now()
     const ev: HistoricalEvent = {
+      ...initial,
+      notebookId: owner,
       id: draft.id,
       title: draft.title.trim(),
       aliases: splitTags(draft.aliasesText),
       startDate,
       endDate,
       locations,
-      ...(drawings?.length && { drawings }),
+      drawings: drawings?.length ? drawings : undefined,
       category: draft.category,
       tags: splitTags(draft.tagsText),
       summary: draft.summary.trim(),
@@ -199,6 +207,7 @@ export default function EventEditorModal({
 
     setSaving(true)
     try {
+      if (!owner) throw new Error("请选择所属记事本")
       await saveEvent(ev)
       onClose()
     } catch (error) {
@@ -218,7 +227,7 @@ export default function EventEditorModal({
           </button>
         </div>
 
-        <div className="modal-body">
+        <div className="modal-body"><BookSelect value={owner} onChange={setOwner} />
           <div className="form-grid">
             <div className="field full">
               <label>事件名称 *</label>
@@ -266,7 +275,9 @@ export default function EventEditorModal({
             </div>
 
             <div className="field full">
-              <label>地点名称 *</label>
+              <label>地点名称{(!initial || initial.locations.length > 0) && ' *'}</label>
+              {initial && !initial.locations.length && <small>此历史记录可暂时保留空地点。补录时请填写名称、纬度和经度。</small>}
+              {!!initial?.pendingLocations?.length && <small>待核对的旧地点（保留原值）：{initial.pendingLocations.map((p) => `${p.name}（${p.latitude}, ${p.longitude}）`).join('、')}</small>}
               <input
                 value={draft.locationName}
                 onChange={(e) => set('locationName', e.target.value)}
@@ -275,7 +286,7 @@ export default function EventEditorModal({
             </div>
 
             <div className="field">
-              <label>纬度 *</label>
+              <label>纬度{(!initial || initial.locations.length > 0) && ' *'}</label>
               <input
                 value={draft.latitude}
                 onChange={(e) => set('latitude', e.target.value)}
@@ -283,7 +294,7 @@ export default function EventEditorModal({
               />
             </div>
             <div className="field">
-              <label>经度 *</label>
+              <label>经度{(!initial || initial.locations.length > 0) && ' *'}</label>
               <input
                 value={draft.longitude}
                 onChange={(e) => set('longitude', e.target.value)}

@@ -1,3 +1,4 @@
+import { BookName, BookSelect } from '../components/Notebooks'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { HistoricalEvent } from '../models/types'
@@ -36,17 +37,19 @@ const PERIODS: { label: string; min: number; max: number }[] = [
 
 interface ExplorerPageProps {
   events: HistoricalEvent[]
+  query: string
+  initialId: string | null
   onEdit: (ev: HistoricalEvent) => void
 }
 
-export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
-  const [search, setSearch] = useState('')
+export default function ExplorerPage({ events, onEdit, query, initialId }: ExplorerPageProps) {
   const [filter, setFilter] = useState<Filter>({ type: 'all' })
   const [sortKey, setSortKey] = useState<SortKey>('start')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialId)
 
   // 批量选择状态
   const [selection, setSelection] = useState<Set<string>>(new Set())
+  const [moveTarget, setMoveTarget] = useState('')
   const [batchOp, setBatchOp] = useState<BatchOp>(null)
   const [batchCategory, setBatchCategory] = useState('politics')
   const [batchTagsText, setBatchTagsText] = useState('')
@@ -69,7 +72,7 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
   }, [events])
 
   const visible = useMemo(() => {
-    let list = searchEvents(events, search)
+    let list = searchEvents(events, query)
     list = applyFilter(list, filter)
     list = [...list].sort((a, b) => {
       if (sortKey === 'start') return toSortValue(a.startDate) - toSortValue(b.startDate)
@@ -77,7 +80,7 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
     })
     return list
-  }, [events, search, filter, sortKey])
+  }, [events, query, filter, sortKey])
 
   const selected = events.find((e) => e.id === selectedId)
   const allSelected = visible.length > 0 && visible.every((e) => selection.has(e.id))
@@ -157,7 +160,8 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
       alert(INVALID_COORDINATES_MESSAGE)
       return
     }
-    const primary = { name: batchLocName.trim() || '未命名地点', ...coordinates }
+    if (!batchLocName.trim()) { alert('请填写地点名称'); return }
+    const primary = { name: batchLocName.trim(), ...coordinates }
     try {
       await batchUpdateEvents([...selection], (event) => {
         const drawings = alignFirstDrawing(event.drawings, primary)
@@ -172,13 +176,6 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
   return (
     <div className={'explorer' + (selected ? ' has-selection' : '')}>
       <div className="explorer-sidebar">
-        <div className="explorer-search">
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索事件…"
-          />
-        </div>
         <div className="nav-tree">
           <NavItem
             label="全部事件"
@@ -262,6 +259,11 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
               取消选择
             </button>
             <span className="batch-spacer" />
+            <BookSelect value={moveTarget} onChange={setMoveTarget} label="移入记事本" />
+            <button className="btn btn-ghost btn-sm" disabled={!moveTarget} onClick={async () => {
+              await batchUpdateEvents([...selection], { notebookId: moveTarget })
+              clearSelection(); setMoveTarget('')
+            }}>移动所选事件</button>
             <button className="btn btn-ghost btn-sm" onClick={() => setBatchOp('category')}>
               批量改分类
             </button>
@@ -292,7 +294,7 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
                 onChange={() => toggleSelect(ev.id)}
               />
               <span className="cat-dot" style={{ background: categoryColor(ev.category) }} />
-              <span className="event-row-title">{ev.title}</span>
+              <span className="event-row-title">{ev.title}</span><BookName id={ev.notebookId}/>
               <span className="event-row-time">{formatDateRange(ev.startDate, ev.endDate)}</span>
               <span className="event-row-loc">{ev.locations[0]?.name ?? ''}</span>
             </div>
@@ -308,7 +310,7 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
             </button>
             <div className="explorer-detail-head">
               <div>
-                <h3>{selected.title}</h3>
+                <h3>{selected.title}</h3><BookName id={selected.notebookId}/>
                 {!!selected.aliases?.length && <p className="detail-aliases">{selected.aliases.join(' · ')}</p>}
               </div>
               <div className="explorer-detail-actions">
@@ -330,7 +332,7 @@ export default function ExplorerPage({ events, onEdit }: ExplorerPageProps) {
               </div>
               <div className="detail-row">
                 <span className="detail-label">地点</span>
-                <span>{selected.locations[0]?.name ?? '—'}</span>
+                <span>{selected.locations[0]?.name || '待补录'}</span>
               </div>
               <div className="detail-row">
                 <span className="detail-label">分类</span>

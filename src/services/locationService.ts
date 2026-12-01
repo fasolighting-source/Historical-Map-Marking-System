@@ -4,6 +4,11 @@ const DECIMAL_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i
 
 export const INVALID_COORDINATES_MESSAGE = '请输入有效的数字坐标，纬度须在 -90 至 90 之间，经度须在 -180 至 180 之间'
 
+export function inCoordinateRange(latitude: number, longitude: number): boolean {
+  return Number.isFinite(latitude) && Math.abs(latitude) <= 90
+    && Number.isFinite(longitude) && Math.abs(longitude) <= 180
+}
+
 export function parseCoordinates(
   latitudeText: string,
   longitudeText: string,
@@ -14,7 +19,7 @@ export function parseCoordinates(
 
   const latitude = Number(lat)
   const longitude = Number(lng)
-  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return
+  if (!inCoordinateRange(latitude, longitude)) return
   return { latitude, longitude }
 }
 

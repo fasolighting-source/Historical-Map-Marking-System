@@ -43,6 +43,7 @@ export function searchEvents(events: HistoricalEvent[], query: string): Historic
       ev.category ?? '',
       ...(ev.tags ?? []),
       ...(ev.locations ?? []).map((l) => l.name),
+      ...(ev.pendingLocations ?? []).map((l) => l.name),
       ...(ev.sources ?? []).flatMap(({ title, author, chapter, page, url, note }) => [title, author, chapter, page, url, note]),
     ]
       .join(' ')

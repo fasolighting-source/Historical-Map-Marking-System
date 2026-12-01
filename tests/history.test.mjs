@@ -183,3 +183,36 @@ test('完整恢复只接受无损解析的本系统备份', async () => {
   const duplicatedBackup = data.parseEventFile(data.serializeBackup([row, row]))
   await assert.rejects(() => data.restoreImport(duplicatedBackup), /无效或重复记录/)
 })
+
+test('旧记录的标签、空地点及异常原坐标可以完整往返，普通导入指出无效地点', () => {
+  const { tags, ...old } = event({ locations: [] })
+  const deferred = { name: '原书中的地点', latitude: 92, longitude: 200 }
+  const oldBad = { ...old, id: 'old-coordinates', locations: [deferred] }
+  const expected = [{ ...old, tags: [] }, { ...oldBad, locations: [], pendingLocations: [deferred], tags: [] }]
+  for (const json of [data.serializeBackup([old, oldBad], undefined, []),
+    JSON.stringify({ app: 'historical-map', version: 1, events: [old, oldBad] })]) {
+    const parsed = data.parseEventFile(json)
+    assert.equal(parsed.invalid, 0)
+    assert.deepEqual(parsed.events, expected)
+    assert.equal(parsed.locationWarnings.length, 2)
+  }
+  const result = data.parseEventFile(JSON.stringify([event({ locations: [] }), event({ locations: [deferred] }), event()]))
+  assert.equal(result.invalid, 2)
+  assert.equal(result.locationWarnings.length, 2)
+  assert.equal(result.events.length, 1)
+})
+
+test('聚合按缩放拆分、跨经线吸附、同点保留，大集合成员完整', async () => {
+  const { clusterLevels } = await server.ssrLoadModule('/src/services/pointClusters.ts')
+  const points = [0.9999, 0.0001, 0.0001, 0.3].map((x, member) => ({ x, y: .5, member }))
+  const levels = clusterLevels(points, 13)
+  assert.deepEqual(levels[0].map((g) => g.members), [[0, 1, 2], [3]])
+  assert.deepEqual(levels[13].map((g) => g.members), [[0], [1, 2], [3]])
+  const dense = Array.from({ length: 5000 }, (_, member) => ({ x: .5 + member / 1e7, y: .4, member }))
+  const groups = clusterLevels(dense, 13)
+  assert.equal(groups[0][0].members.length, 5000)
+  for (let z = 1; z < groups.length; z++) {
+    assert.ok(groups[z].length >= groups[z - 1].length)
+    assert.equal(new Set(groups[z].flatMap((g) => g.members)).size, 5000)
+  }
+})

@@ -1,3 +1,4 @@
+import { BookSelect, useOwner } from '../Notebooks'
 import { useState } from 'react'
 import { db } from '../../data/database'
 import type { MapAnnotation } from '../../models/types'
@@ -14,6 +15,7 @@ interface Props {
 }
 
 export default function AnnotationEditor({ mark, existing, hidden, onPick, onClose }: Props) {
+  const [owner, setOwner] = useOwner(mark.notebookId)
   const [title, setTitle] = useState(mark.title)
   const [notes, setNotes] = useState(mark.notes)
   const [drawing, setDrawing] = useState(mark.drawing)
@@ -31,7 +33,8 @@ export default function AnnotationEditor({ mark, existing, hidden, onPick, onClo
     }
     setBusy(true)
     try {
-      const data = { ...mark, title: title.trim(), notes: notes.trim(), startDate, endDate, drawing, updatedAt: Date.now() }
+      if (!owner) throw new Error("请选择所属记事本")
+      const data = { ...mark, notebookId: owner, title: title.trim(), notes: notes.trim(), startDate, endDate, drawing, updatedAt: Date.now() }
       if (existing) {
         if (!await db.annotations.update(mark.id, data)) throw new Error('此标记已被删除')
       } else await db.annotations.add(data)
@@ -51,7 +54,7 @@ export default function AnnotationEditor({ mark, existing, hidden, onPick, onClo
     <div className="modal annotation-editor" role="dialog" aria-modal="true" aria-labelledby="annotation-title">
       <header className="modal-header"><h3 id="annotation-title">{existing ? '编辑独立标记' : '新建独立标记'}</h3>
         <button className="close-btn" aria-label="关闭标记编辑" disabled={busy} onClick={onClose}>×</button></header>
-      <div className="modal-body form-grid">
+      <div className="modal-body form-grid"><BookSelect value={owner} onChange={setOwner} />
         <label className="field full">标记名称<input autoFocus value={title} onChange={(e) => setTitle(e.target.value)} placeholder="例如：古道遗址" /></label>
         <div className="field"><DateEditor label="开始时间" value={start} onChange={setStart} /></div>
         <div className="field"><DateEditor label="结束时间" value={end} onChange={setEnd} /></div>

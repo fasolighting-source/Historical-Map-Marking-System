@@ -1,6 +1,7 @@
 import type { HistoricalEvent } from '../../models/types'
 import { categoryLabel, categoryColor } from '../../models/types'
 import { formatDateRange } from '../../services/dateService'
+import { BookName } from '../Notebooks'
 import SourceDetails from './SourceDetails'
 
 interface EventDetailDrawerProps {
@@ -23,7 +24,7 @@ export default function EventDetailDrawer({
       <div className="drawer">
         <div className="drawer-header">
           <div>
-            <h3 style={{ fontSize: 18 }}>{event.title}</h3>
+            <h3 style={{ fontSize: 18 }}>{event.title}</h3><BookName id={event.notebookId}/>
             {event.aliases && event.aliases.length > 0 && (
               <div className="detail-aliases">
                 {event.aliases.join(' · ')}
