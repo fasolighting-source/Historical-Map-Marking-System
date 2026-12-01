@@ -1,5 +1,5 @@
-import type { CalendarDay, HistoricalDate, CurrentTime } from '../models/types'
-import { astronomicalYear, dayNumber, daysInMonth, historicalYear } from './calendar'
+import type { CalendarDay, CalendarRange, HistoricalDate, CurrentTime } from '../models/types'
+import { astronomicalYear, dayNumber, daysInMonth, historicalYear, shiftYears } from './calendar'
 
 export function boundaryDay(date: HistoricalDate, end = false): CalendarDay {
   const { precision } = date
@@ -33,9 +33,19 @@ export function isDateRangeOrdered(start: HistoricalDate, end: HistoricalDate): 
 
 export function isActiveAt(start: HistoricalDate, end: HistoricalDate, current: CurrentTime): boolean {
   const view = { ...current, precision: current.day != null ? 'day' : current.month != null ? 'month' : 'year' } as HistoricalDate
+  return isActiveDuring(start, end, { start: boundaryDay(view), end: boundaryDay(view, true) })
+}
+
+export function dateWindow(center: CalendarDay, years = 0): CalendarRange {
+  return { start: shiftYears(center, -years), end: shiftYears(center, years) }
+}
+
+export function isActiveDuring(start: HistoricalDate, end: HistoricalDate, period: CalendarRange): boolean {
   const first = toSortValue(start)
   const last = dayNumber(boundaryDay(end, true))
-  return first <= last && first <= dayNumber(boundaryDay(view, true)) && last >= toSortValue(view)
+  const from = dayNumber(period.start)
+  const to = dayNumber(period.end)
+  return first <= last && from <= to && first <= to && last >= from
 }
 
 /** 公元前后缀 */

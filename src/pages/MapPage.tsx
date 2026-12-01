@@ -1,6 +1,7 @@
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import type { CalendarDay, DrawingKind, DrawingOwner, DrawingRequest, HistoricalEvent, MapAnnotation, MapDrawing, MapPoint } from '../models/types'
+import type { CalendarDay, DrawingKind, DrawingOwner, DrawingRequest, HistoricalEvent, MapAnnotation, MapDrawing, MapPoint, TimeSelection } from '../models/types'
 import { categoryLabel } from '../models/types'
 import { DEFAULT_INK, DRAWING_TOOLS, isMapDrawing, samePoint } from '../models/drawings'
 import HistoryMap, { type MapTarget } from '../components/Map/HistoryMap'
@@ -8,16 +9,19 @@ import Timeline from '../components/Timeline/Timeline'
 import DrawingToolbar from '../components/Map/DrawingToolbar'
 import EventDetailDrawer from '../components/EventCard/EventDetailDrawer'
 import { deleteEvent } from '../services/eventService'
-import { boundaryDay, formatDateRange, isActiveAt } from '../services/dateService'
+import { boundaryDay, dateWindow, formatDateRange, isActiveDuring } from '../services/dateService'
 import { dayNumber } from '../services/calendar'
 import { ALL_DATES } from '../services/timelineScale'
 import { MAP_REGIONS, withinRegion, type MapRegion } from '../services/mapRegions'
 
 interface MapPageProps {
+  controlsHost: HTMLElement | null
   events: HistoricalEvent[]
   annotations: MapAnnotation[]
   currentTime: CalendarDay
   onTimeChange: (date: CalendarDay) => void
+  timeSelection: TimeSelection
+  onTimeSelectionChange: (selection: TimeSelection) => void
   request: DrawingRequest | null
   onDrawing: (drawing: MapDrawing, owner: DrawingOwner) => void
   onCancelRequest: () => void
@@ -40,7 +44,7 @@ function matchesFilters(event: HistoricalEvent, filters: MapFilters): boolean {
     && (!filters.region || (!!location && withinRegion(location, filters.region)))
 }
 
-export default function MapPage({ events, annotations, currentTime, onTimeChange, request, onDrawing, onCancelRequest, onEdit, onEditAnnotation }: MapPageProps) {
+export default function MapPage({ controlsHost, events, annotations, currentTime, onTimeChange, timeSelection, onTimeSelectionChange, request, onDrawing, onCancelRequest, onEdit, onEditAnnotation }: MapPageProps) {
   const [sketch, setSketch] = useState<MapDrawing | null>(null)
   const [owner, setOwner] = useState<DrawingOwner>('event')
   const [color, setColor] = useState(DEFAULT_INK)
@@ -48,6 +52,7 @@ export default function MapPage({ events, annotations, currentTime, onTimeChange
   const [filters, setFilters] = useState(EMPTY_FILTERS)
   const [mapTarget, setMapTarget] = useState<MapTarget>()
   const [searchParams, setSearchParams] = useSearchParams()
+  const period = useMemo(() => dateWindow(currentTime, timeSelection.mode === 'period' ? timeSelection.years : 0), [currentTime, timeSelection])
   const extent = useMemo(() => {
     let { min, max } = ALL_DATES
     for (const row of [...events, ...annotations]) {
@@ -96,10 +101,10 @@ export default function MapPage({ events, annotations, currentTime, onTimeChange
     const location = event.drawings?.[0]?.points[0] ?? event.locations[0]
     if (!location) return
     if (!matchesFilters(event, filters)) setFilters(EMPTY_FILTERS)
-    if (!isActiveAt(event.startDate, event.endDate, currentTime)) onTimeChange(boundaryDay(event.startDate))
+    if (!isActiveDuring(event.startDate, event.endDate, period)) onTimeChange(boundaryDay(event.startDate))
     setSelectedId(null)
     setMapTarget({ kind: 'event', id: event.id, location })
-  }, [filters, currentTime, onTimeChange])
+  }, [filters, period, onTimeChange])
 
   const requestedId = searchParams.get('event')
   useEffect(() => {
@@ -119,7 +124,8 @@ export default function MapPage({ events, annotations, currentTime, onTimeChange
 
   return (
     <div className="map-page">
-      <div className="map-controls">
+      {controlsHost && createPortal(<div className="map-controls">
+        <h2>地图筛选</h2>
         <div className="map-filter-controls" aria-label="地图筛选">
           <select aria-label="按分类筛选" value={filters.category} onChange={(event) => setFilters({ ...filters, category: event.target.value })}>
             <option value="">全部分类</option>
@@ -137,6 +143,7 @@ export default function MapPage({ events, annotations, currentTime, onTimeChange
             <button className="btn btn-ghost btn-sm" onClick={() => setFilters(EMPTY_FILTERS)}>清除筛选</button>
           )}
         </div>
+        <h2>快速定位</h2>
         <div className="map-location-controls">
           <select className="map-event-select" aria-label="定位事件" value="" onChange={(change) => {
             const event = locatedEvents.find((entry) => entry.id === change.target.value)
@@ -148,7 +155,7 @@ export default function MapPage({ events, annotations, currentTime, onTimeChange
           {annotations.length > 0 && <select aria-label="定位独立标记" className="map-annotation-select" value="" onChange={(change) => {
             const mark = annotations.find((item) => item.id === change.target.value)
             if (!mark) return
-            if (!isActiveAt(mark.startDate, mark.endDate, currentTime)) onTimeChange(boundaryDay(mark.startDate))
+            if (!isActiveDuring(mark.startDate, mark.endDate, period)) onTimeChange(boundaryDay(mark.startDate))
             setMapTarget({ kind: 'annotation', id: mark.id, location: mark.drawing.points[0] })
           }}>
             <option value="">定位独立标记…</option>
@@ -159,18 +166,18 @@ export default function MapPage({ events, annotations, currentTime, onTimeChange
           }}>定位地区</button>
           <button className="btn btn-ghost btn-sm" onClick={() => setMapTarget({ kind: 'world' })}>世界视图</button>
         </div>
-      </div>
+      </div>, controlsHost)}
+      <HistoryMap
+        events={filtered}
+        annotations={annotations}
+        period={period}
+        sketch={sketch}
+        target={mapTarget}
+        onSelectEvent={(id) => setSelectedId(id)}
+        onSelectAnnotation={onEditAnnotation}
+        onMapClick={mapClick}
+      />
       <div className="map-area">
-        <HistoryMap
-          events={filtered}
-          annotations={annotations}
-          currentTime={currentTime}
-          sketch={sketch}
-          target={mapTarget}
-          onSelectEvent={(id) => setSelectedId(id)}
-          onSelectAnnotation={onEditAnnotation}
-          onMapClick={mapClick}
-        />
         <DrawingToolbar owner={owner} sketch={sketch} color={color} locked={!!request}
           onOwner={(next) => { setOwner(next); startTool(sketch?.kind ?? 'pin') }}
           onTool={startTool} onColor={(next) => { setColor(next); setSketch((prev) => prev && { ...prev, color: next }) }} />
@@ -193,7 +200,8 @@ export default function MapPage({ events, annotations, currentTime, onTimeChange
         />
       )}
 
-      <Timeline value={currentTime} extent={extent} onChange={onTimeChange} />
+      <Timeline value={currentTime} extent={extent} onChange={onTimeChange}
+        selection={timeSelection} period={period} onSelectionChange={onTimeSelectionChange} />
     </div>
   )
 }

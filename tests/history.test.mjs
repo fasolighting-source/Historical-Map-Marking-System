@@ -120,6 +120,43 @@ test('刻度随日期范围和可用宽度自动切换，跨纪年没有零年�
   assert.ok(wide.every((tick) => tick.label.endsWith('年') && tick.label !== '0年'))
 })
 
+test('时间段按公历年份平移，跨公元没有零年，闰日回退到有效日期', () => {
+  const parse = calendar.parseCalendarInput
+  assert.deepEqual(dates.dateWindow(parse('1900-06-15'), 20), {
+    start: parse('1880-06-15'), end: parse('1920-06-15'),
+  })
+  assert.deepEqual(dates.dateWindow(parse('1-01-01'), 1), {
+    start: parse('-1-01-01'), end: parse('2-01-01'),
+  })
+  assert.deepEqual(dates.dateWindow(parse('2000-02-29'), 1), {
+    start: parse('1999-02-28'), end: parse('2001-02-28'),
+  })
+})
+
+test('时间段显示所有相交事件，包含边界、跨越整个时段的事件及旧记录日期精度', () => {
+  const parse = calendar.parseCalendarInput
+  const day = (text) => ({ ...parse(text), precision: 'day' })
+  const period = dates.dateWindow(parse('1900-06-15'), 20)
+  for (const [start, end, expected] of [
+    ['1880-06-15', '1880-06-15', true], ['1920-06-15', '1920-06-15', true],
+    ['1870-01-01', '1930-12-31', true], ['1875-01-01', '1885-01-01', true],
+    ['1915-01-01', '1925-01-01', true], ['1880-06-14', '1880-06-14', false],
+    ['1920-06-16', '1920-06-16', false], ['1910-01-01', '1890-01-01', false],
+  ]) {
+    assert.equal(dates.isActiveDuring(day(start), day(end), period), expected, start + ' – ' + end)
+  }
+  for (const precision of ['year', 'decade', 'century', 'approximate']) {
+    const old = { year: 1880, precision }
+    assert.equal(dates.isActiveDuring(old, old, period), true)
+  }
+  const month = { year: 1880, month: 6, precision: 'month' }
+  assert.equal(dates.isActiveDuring(month, month, period), true)
+  const near = day('1910-01-01')
+  assert.equal(dates.isActiveDuring(near, near, period), true)
+  assert.equal(dates.isActiveDuring(near, near, dates.dateWindow(parse('1900-06-15'))), false)
+  assert.equal(dates.isActiveDuring(near, near, { start: period.end, end: period.start }), false)
+})
+
 test('事件附图与独立标记完整往返，损坏和重复标记阻止完整恢复', async () => {
   const p = { latitude: 20, longitude: 15 }, q = { latitude: 23, longitude: 16 }
   const drawing = { kind: 'arrow', points: [p, q], color: '#2563eb' }

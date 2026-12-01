@@ -10,6 +10,11 @@ export function daysInMonth(year: number, month: number) {
   return [4, 6, 9, 11].includes(month) ? 30 : 31
 }
 
+export function shiftYears(date: CalendarDay, years: number): CalendarDay {
+  const year = historicalYear(astronomicalYear(date.year) + years)
+  return { year, month: date.month, day: Math.min(date.day, daysInMonth(year, date.month)) }
+}
+
 // 三月作为计算年的首月，使闰日总是位于计算年的末尾。
 export function dayNumber({ year, month, day }: CalendarDay): number {
   const y = astronomicalYear(year) - (month <= 2 ? 1 : 0)
