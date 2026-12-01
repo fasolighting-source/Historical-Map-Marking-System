@@ -1,3 +1,5 @@
+import Icon from './components/Icon'
+import appIcon from '../desktop/icon.png'
 import { useEffect, useRef, useState } from 'react'
 import { Routes, Route, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -11,7 +13,7 @@ import EventEditorModal from './components/EventEditor/EventEditorModal'
 import AnnotationEditor from './components/Map/AnnotationEditor'
 import MapPage from './pages/MapPage'
 import ExplorerPage from './pages/ExplorerPage'
-import type { CalendarDay, DrawingOwner, DrawingRequest, HistoricalEvent, MapAnnotation, MapDrawing } from './models/types'
+import type { CalendarDay, DrawingOwner, DrawingRequest, HistoricalEvent, MapAnnotation, MapDrawing, TimeSelection } from './models/types'
 import type { PickDrawing } from './models/drawings'
 
 type EditorState = { kind: 'event'; initial: HistoricalEvent | null; drawing?: MapDrawing }
@@ -22,10 +24,13 @@ export default function App() {
   const { events, invalidCount } = useLiveQuery(listEvents, []) ?? { events: [], invalidCount: 0 }
   const annotations = useLiveQuery(async () => (await db.annotations.toArray()).filter(validateAnnotation), []) ?? NO_ANNOTATIONS
   const [currentTime, setCurrentTime] = useState<CalendarDay>({ year: 1789, month: 1, day: 1 })
+  const [timeSelection, setTimeSelection] = useState<TimeSelection>({ mode: 'point', years: 20 })
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [request, setRequest] = useState<(DrawingRequest & { returnTo: string }) | null>(null)
   const location = useLocation()
   const navigate = useNavigate()
+  const [compact, setCompact] = useState(() => window.innerWidth < 760)
+  const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const [dataOpen, setDataOpen] = useState(false)
   const [dataFile, setDataFile] = useState<File | null>(null)
@@ -105,39 +110,42 @@ export default function App() {
   }, [])
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">历史地理时间轴标记系统</div>
-        <nav className="nav" onClick={() => { if (request) setRequest(null) }}>
-          <NavLink to="/" end className={({ isActive }) => 'nav-link' + (isActive ? ' active' : '')}>
-            地图主页
+    <div className={'app-shell' + (compact ? ' compact' : '')}>
+      <header className="sidebar">
+        <div className="sidebar-brand">
+          <img src={appIcon} width="36" height="36" alt="" />
+          <div className="brand-copy"><strong>历史地图</strong><span>时间轴标记系统</span></div>
+          <button className="sidebar-toggle" aria-label={compact ? '展开侧栏' : '收起侧栏'}
+            title={compact ? '展开侧栏' : '收起侧栏'} aria-expanded={!compact} onClick={() => setCompact(!compact)}>
+            <Icon name="sidebar" />
+          </button>
+        </div>
+        <nav className="nav" aria-label="主导航" onClick={() => { if (request) setRequest(null) }}>
+          <NavLink to="/" end title="地图主页" aria-label="地图主页" className="nav-link">
+            <span className="nav-icon"><Icon name="map" /></span><span className="rail-label">地图主页</span>
           </NavLink>
-          <NavLink
-            to="/explorer"
-            className={({ isActive }) => 'nav-link' + (isActive ? ' active' : '')}
-          >
-            资料管理器
+          <NavLink to="/explorer" title="资料管理器" aria-label="资料管理器" className="nav-link">
+            <span className="nav-icon"><Icon name="library" /></span><span className="rail-label">资料管理器</span>
           </NavLink>
         </nav>
-        <div className="topbar-actions">
-          <span className="count-badge">{events.length} 个事件</span>
-          <button className="btn btn-ghost btn-sm" onClick={() => fileRef.current?.click()}>
-            导入
+        <div className="sidebar-context" ref={setControlsHost} />
+        <div className="sidebar-actions">
+          <span className="event-count">{events.length} 个事件</span>
+          <button className="btn btn-primary add-event" aria-label="+ 添加事件" title="添加事件" disabled={!!request} onClick={() => openEditor(null)}>
+            <Icon name="plus" /><span className="rail-label">添加事件</span>
           </button>
-          <button className="btn btn-ghost btn-sm" onClick={handleExport}>
-            导出
-          </button>
-          <button className="btn btn-ghost btn-sm" onClick={() => setDataOpen(true)}>
-            数据管理
-          </button>
-          <button className="btn btn-primary btn-sm" disabled={!!request} onClick={() => openEditor(null)}>
-            + 添加事件
-          </button>
-          {invalidCount > 0 && (
-            <span className="count-badge" role="status" title="这些记录仍可随 JSON 导出">
-              {invalidCount} 条旧记录格式异常
-            </span>
-          )}
+          <div className="file-actions">
+            <button className="btn btn-ghost" title="导入" aria-label="导入" onClick={() => fileRef.current?.click()}>
+              <Icon name="import" /><span className="rail-label">导入</span>
+            </button>
+            <button className="btn btn-ghost" title="导出" aria-label="导出" onClick={handleExport}>
+              <Icon name="export" /><span className="rail-label">导出</span>
+            </button>
+            <button className="btn btn-ghost manage-data" title="数据管理" aria-label="数据管理" onClick={() => setDataOpen(true)}>
+              <Icon name="database" /><span className="rail-label">数据管理</span>
+            </button>
+          </div>
+          {invalidCount > 0 && <span role="status" className="data-error">{invalidCount} 条旧记录格式异常</span>}
         </div>
         <input
           ref={fileRef}
@@ -161,10 +169,13 @@ export default function App() {
             path="/"
             element={
               <MapPage
+                controlsHost={controlsHost}
                 events={events}
                 annotations={annotations}
                 currentTime={currentTime}
                 onTimeChange={setCurrentTime}
+                timeSelection={timeSelection}
+                onTimeSelectionChange={setTimeSelection}
                 request={request}
                 onDrawing={finishDrawing}
                 onCancelRequest={endRequest}
