@@ -1,7 +1,7 @@
 {
   "name": "historical-map",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "支持离线地图、时间轴、历史事件与独立标记的桌面应用",
   "main": "desktop/main.cjs",
   "engines": {
