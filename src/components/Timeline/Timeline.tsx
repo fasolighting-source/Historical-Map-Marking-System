@@ -1,16 +1,20 @@
+import Icon from '../Icon'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CalendarDay } from '../../models/types'
+import type { CalendarDay, CalendarRange, TimeSelection } from '../../models/types'
 import { calendarDay, dateInputText, dayNumber, parseCalendarInput } from '../../services/calendar'
-import { formatCurrentTime } from '../../services/dateService'
+import { dateWindow, formatCurrentTime } from '../../services/dateService'
 import { centeredRange, timelineTicks, type DayRange } from '../../services/timelineScale'
 
 interface TimelineProps {
   value: CalendarDay
   extent: DayRange
   onChange: (date: CalendarDay) => void
+  selection: TimeSelection
+  period: CalendarRange
+  onSelectionChange: (selection: TimeSelection) => void
 }
 
-export default function Timeline({ value, extent, onChange }: TimelineProps) {
+export default function Timeline({ value, extent, onChange, selection, period, onSelectionChange }: TimelineProps) {
   const index = dayNumber(value)
   const [range, setRange] = useState<DayRange>(() => ({
     min: dayNumber({ year: value.year, month: 1, day: 1 }),
@@ -21,10 +25,13 @@ export default function Timeline({ value, extent, onChange }: TimelineProps) {
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
   const [error, setError] = useState('')
+  const [yearsText, setYearsText] = useState(String(selection.years))
   const track = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(700)
   const drag = useRef<{ id: number; x: number; day: number; range: DayRange } | null>(null)
   const dragged = useRef(false)
+
+  useEffect(() => { setYearsText(String(selection.years)) }, [selection.years])
 
   useEffect(() => {
     setRange((prev) => index < prev.min || index > prev.max ? centeredRange(index, prev.max - prev.min) : prev)
@@ -77,6 +84,7 @@ export default function Timeline({ value, extent, onChange }: TimelineProps) {
   return (
     <section className="timeline" aria-label="历史时间轴">
       <div className="timeline-controls">
+        <div className="timeline-title"><Icon name="time" /><h2>历史时间轴</h2></div>
         <div className="date-navigation">
           <button className="step" aria-label="前一天" title="前一天" onClick={() => onChange(calendarDay(index - 1))}>‹</button>
           <output className="current-time">{formatCurrentTime(value)}</output>
@@ -85,8 +93,8 @@ export default function Timeline({ value, extent, onChange }: TimelineProps) {
         <div className="time-zoom">
           <button className="step" aria-label="缩小时间轴" title="缩小时间轴，查看更多日期" onClick={() => zoom(2)}>−</button>
           <button className="step" aria-label="放大时间轴" title="放大时间轴，查看更细刻度" disabled={span <= 1} onClick={() => zoom(0.5)}>＋</button>
-          <button className="step" onClick={() => applyRange(extent)}>全览</button>
-          <button className="step" aria-expanded={rangeOpen} onClick={toggleRange}>范围</button>
+          <button className="step" title="显示全部时间刻度" onClick={() => applyRange(extent)}>全览</button>
+          <button className="step" aria-expanded={rangeOpen} onClick={toggleRange}>刻度范围</button>
         </div>
         <form className="jump-form" onSubmit={(event) => {
           event.preventDefault()
@@ -99,6 +107,41 @@ export default function Timeline({ value, extent, onChange }: TimelineProps) {
           <input aria-label="跳转日期" value={jump} onChange={(e) => setJump(e.target.value)} placeholder="年-月-日" title="可只填年份，公元前用负数" />
           <button className="btn btn-ghost btn-sm">跳转</button>
         </form>
+      </div>
+      <div className="timeline-selection">
+        <div className="owner-switch time-mode" role="group" aria-label="事件显示方式">
+          <button aria-pressed={selection.mode === 'point'} onClick={() => {
+            onSelectionChange({ ...selection, mode: 'point' })
+            setError('')
+          }}>时间点</button>
+          <button aria-pressed={selection.mode === 'period'} onClick={() => {
+            onSelectionChange({ ...selection, mode: 'period' })
+            setError('')
+          }}>时间段</button>
+        </div>
+        {selection.mode === 'period' && <>
+          <form className="period-years" noValidate onSubmit={(event) => {
+            event.preventDefault()
+            const years = Number(yearsText)
+            const next = dateWindow(value, years)
+            if (!Number.isSafeInteger(years) || years < 1
+              || !Number.isSafeInteger(dayNumber(next.start)) || !Number.isSafeInteger(dayNumber(next.end))) {
+              setError('请输入有效的正整数年数')
+              return
+            }
+            onSelectionChange({ mode: 'period', years })
+            setYearsText(String(years))
+            setError('')
+          }}>
+            <label>前后各 <input type="number" min="1" step="1" aria-label="前后各多少年"
+              value={yearsText} onChange={(event) => setYearsText(event.target.value)} /> 年</label>
+            <button className="btn btn-ghost btn-sm" aria-label="应用时间段">应用</button>
+          </form>
+          <output className="period-summary" aria-label="当前显示时间段"
+            title="显示与此时间段重叠的事件和独立标记，包含起止日期">
+            {formatCurrentTime(period.start)} – {formatCurrentTime(period.end)}
+          </output>
+        </>}
       </div>
       {rangeOpen && (
         <form className="timeline-range" onSubmit={(event) => {
