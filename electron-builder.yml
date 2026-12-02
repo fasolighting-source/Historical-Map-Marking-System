@@ -2,6 +2,7 @@ appId: org.historicalmap.desktop
 productName: 历史地图标记系统
 asar: true
 electronDist: node_modules/electron/dist
+afterPack: desktop/verify-package.cjs
 directories:
   output: ../程序导出/历史标记系统-版本V${version}/安装版
 files:
@@ -11,6 +12,8 @@ files:
   - dist/assets/**/*
   - package.json
   - '!node_modules/**/*'
+  - '!data{,/**/*}'
+  - '!.dev-data{,/**/*}'
 extraResources:
   - from: public/world_z8.pmtiles
     to: maps/world_z8.pmtiles
@@ -24,6 +27,7 @@ win:
       arch: x64
   artifactName: 历史地图标记系统-${version}-安装.${ext}
 nsis:
+  include: desktop/installer.nsh
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

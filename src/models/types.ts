@@ -32,7 +32,7 @@ export interface MapDrawing {
   points: MapPoint[]
 }
 
-export interface Notebook { id: string; name: string }
+export interface Notebook { id: string; name: string; parentId?: string; sortOrder?: number }
 
 export interface MapAnnotation {
   notebookId?: string

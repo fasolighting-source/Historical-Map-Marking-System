@@ -1,17 +1,21 @@
-import { BookContext, BookManager } from './components/Notebooks'
+import { BookContext, NotebookTree } from './components/Notebooks'
 import { DEFAULT_BOOK } from './data/database'
 import GlobalSearch from './components/GlobalSearch'
 import Icon from './components/Icon'
 import appIcon from '../desktop/icon.png'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Routes, Route, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
+import Dexie from 'dexie'
 import { createId, listEvents } from './services/eventService'
 import { db } from './data/database'
 import { validateAnnotation } from './models/eventValidation'
 import { automaticBackup } from './data/backupService'
 import { exportAll, downloadJSON } from './data/importExport'
-import DataManager from './components/DataManager'
+import Settings from './components/Settings'
+import { loadSettings, resolveStartupNotebook, type AppSettings } from './data/settingsService'
+import { normalizeNotebooks, notebookScope } from './services/notebookService'
 import EventEditorModal from './components/EventEditor/EventEditorModal'
 import AnnotationEditor from './components/Map/AnnotationEditor'
 import MapPage from './pages/MapPage'
@@ -24,14 +28,47 @@ type EditorState = { kind: 'event'; initial: HistoricalEvent | null; drawing?: M
 const NO_ANNOTATIONS: MapAnnotation[] = []
 
 export default function App() {
-  const { events: allEvents, invalidCount } = useLiveQuery(listEvents, []) ?? { events: [], invalidCount: 0 }
-  const allMarks = useLiveQuery(async () => (await db.annotations.toArray()).filter(validateAnnotation), []) ?? NO_ANNOTATIONS
+  const [startup, setStartup] = useState<{ settings: AppSettings; book: string } | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let mounted = true
+    async function initialize() {
+      try {
+        const storage = await window.historyDesktop?.storageInfo()
+        if (storage?.pendingRestore && !await Dexie.exists('historical-map-db')) throw new Error('完整备份中缺少研究资料数据库，已停止恢复。')
+        await db.open()
+        const settings = await loadSettings()
+        const directory = normalizeNotebooks(await db.notebooks.toArray())
+        const ids = new Set(directory.map(book => book.id))
+        if (!ids.size) throw new Error('记事本目录为空，请从备份恢复。')
+        const rows = [...await db.events.toArray(), ...await db.annotations.toArray()]
+        if (rows.some(row => !row.notebookId || !ids.has(row.notebookId))) throw new Error('资料所属记事本无效，请从备份恢复。')
+        if (mounted) setStartup({ settings, book: resolveStartupNotebook(settings, directory, localStorage.getItem('activeNotebook') ?? DEFAULT_BOOK.id) })
+      } catch (err) {
+        const message = (err as Error).message
+        if (mounted) setError(message)
+        await window.historyDesktop?.failRestore(message)
+      }
+    }
+    void initialize()
+    return () => { mounted = false }
+  }, [])
+  if (!startup) return <div className="startup-status" role={error ? 'alert' : 'status'}>{error ? `无法读取数据：${error}` : '正在读取资料与设置…'}</div>
+  return <Application initialSettings={startup.settings} initialBook={startup.book} />
+}
+
+function Application({ initialSettings, initialBook }: { initialSettings: AppSettings; initialBook: string }) {
+  const eventResult = useLiveQuery(listEvents, [])
+  const { events: allEvents, invalidCount } = eventResult ?? { events: [], invalidCount: 0 }
+  const markResult = useLiveQuery(async () => (await db.annotations.toArray()).filter(validateAnnotation), [])
+  const allMarks = markResult ?? NO_ANNOTATIONS
   const books = useLiveQuery(() => db.notebooks.toArray(), [])
-  const [chosen, setChosen] = useState(() => localStorage.getItem('activeNotebook') ?? DEFAULT_BOOK.id)
+  const [chosen, setChosen] = useState(initialBook)
   const active = books && chosen && !books.some(b => b.id === chosen) ? '' : chosen
-  const events = active ? allEvents.filter(e => e.notebookId === active) : allEvents
-  const annotations = active ? allMarks.filter(m => m.notebookId === active) : allMarks
-  const [manageBooks, setManageBooks] = useState(false)
+  const scopeIds = useMemo(() => notebookScope(books ?? [], active), [books, active])
+  const scopeKey = active + ':' + [...scopeIds].sort().join(',')
+  const events = active ? allEvents.filter(e => scopeIds.has(e.notebookId ?? '')) : allEvents
+  const annotations = active ? allMarks.filter(m => scopeIds.has(m.notebookId ?? '')) : allMarks
   const [sketching, setSketching] = useState(false)
   function selectBook(id: string) {
     if (sketching && !confirm('放弃尚未完成的绘图并切换记事本？')) return
@@ -39,19 +76,43 @@ export default function App() {
     localStorage.setItem('activeNotebook', id)
     navigate(location.pathname, { replace: true })
   }
-  const [currentTime, setCurrentTime] = useState<CalendarDay>({ year: 1789, month: 1, day: 1 })
-  const [timeSelection, setTimeSelection] = useState<TimeSelection>({ mode: 'point', years: 20 })
+  const [currentTime, setCurrentTime] = useState<CalendarDay>(initialSettings.startupDate)
+  const [timeSelection, setTimeSelection] = useState<TimeSelection>({ mode: initialSettings.timeMode, years: initialSettings.periodYears })
   const [editor, setEditor] = useState<EditorState | null>(null)
   const [request, setRequest] = useState<(DrawingRequest & { returnTo: string }) | null>(null)
   const location = useLocation()
   const navigate = useNavigate()
   const params = new URLSearchParams(location.search)
-  const [compact, setCompact] = useState(() => window.innerWidth < 760)
+  const [compact, setCompact] = useState(initialSettings.sidebar === 'compact')
+  const [treeOpen, setTreeOpen] = useState(false)
+  const treeTrigger = useRef<HTMLButtonElement>(null)
+  const treePopup = useRef<HTMLElement>(null)
   const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
-  const [dataOpen, setDataOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [dataFile, setDataFile] = useState<File | null>(null)
   const [backupError, setBackupError] = useState<string | null>(null)
+  const restorationConfirmed = useRef(false)
+
+  useEffect(() => { if (!compact || settingsOpen) setTreeOpen(false) }, [compact, settingsOpen])
+  useEffect(() => {
+    if (!treeOpen) return
+    const frame = requestAnimationFrame(() => treePopup.current?.querySelector<HTMLElement>('[role="treeitem"][tabindex="0"]')?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [treeOpen])
+  function closeTree() { setTreeOpen(false); treeTrigger.current?.focus() }
+
+  useEffect(() => {
+    if (restorationConfirmed.current || !books || !eventResult || !markResult) return
+    const frame = requestAnimationFrame(() => {
+      restorationConfirmed.current = true
+      void window.historyDesktop?.completeRestore().catch(async error => {
+        setBackupError(`恢复验证失败：${(error as Error).message}`)
+        await window.historyDesktop?.failRestore((error as Error).message)
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [books, eventResult, markResult])
 
   useEffect(() => {
     if (request && location.pathname !== '/') setRequest(null)
@@ -137,10 +198,25 @@ export default function App() {
             <Icon name="sidebar" />
           </button>
         </div>
-        <div className="book-switch">
-          <select aria-label="当前记事本" title="当前记事本" value={active} disabled={!books || !!editor || !!request} onChange={e => selectBook(e.target.value)}>
-            <option value="">总记事本</option>{books?.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select><button className="btn btn-ghost" title="管理记事本" aria-label="管理记事本" disabled={!books || !!editor || sketching} onClick={() => setManageBooks(true)}>管理</button>
+        <div className="book-tree-wrap">
+          {compact ? <button ref={treeTrigger} className="compact-book-trigger" aria-label="选择记事本" title={'当前：' + (books?.find(book => book.id === active)?.name ?? '总记事本')}
+            aria-haspopup="dialog" aria-expanded={treeOpen} disabled={!books || !!editor || !!request || settingsOpen} onClick={() => setTreeOpen(value => !value)}><Icon name="library" /></button>
+            : <NotebookTree select={selectBook} disabled={!books || !!editor || !!request || settingsOpen} />}
+          {compact && treeOpen && createPortal(<div className="notebook-popup-backdrop" onClick={closeTree}>
+            <section ref={treePopup} className="notebook-popup" role="dialog" aria-modal="true" aria-label="选择记事本" onClick={event => event.stopPropagation()}
+              onKeyDown={event => {
+                if (event.key === 'Escape') { event.stopPropagation(); closeTree() }
+                if (event.key === 'Tab') {
+                  const items = [...(treePopup.current?.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]') ?? [])]
+                  const first = items[0], last = items[items.length - 1]
+                  if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus() }
+                  if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
+                }
+              }}>
+              <header><h3>记事本</h3><button className="close-btn" aria-label="关闭记事本选择" onClick={closeTree}>×</button></header>
+              <NotebookTree select={id => { selectBook(id); closeTree() }} disabled={!books || !!editor || !!request || settingsOpen} />
+            </section>
+          </div>, document.body)}
         </div>
         <nav className="nav" aria-label="主导航" onClick={() => { if (request) setRequest(null) }}>
           <NavLink to="/" end title="地图主页" aria-label="地图主页" className="nav-link">
@@ -156,17 +232,9 @@ export default function App() {
           <button className="btn btn-primary add-event" aria-label="+ 添加事件" title="添加事件" disabled={!!request} onClick={() => openEditor(null)}>
             <Icon name="plus" /><span className="rail-label">添加事件</span>
           </button>
-          <div className="file-actions">
-            <button className="btn btn-ghost" title="导入" aria-label="导入" onClick={() => fileRef.current?.click()}>
-              <Icon name="import" /><span className="rail-label">导入</span>
-            </button>
-            <button className="btn btn-ghost" title="导出" aria-label="导出" onClick={() => handleExport(active || undefined)}>
-              <Icon name="export" /><span className="rail-label">导出</span>
-            </button>
-            <button className="btn btn-ghost manage-data" title="数据管理" aria-label="数据管理" onClick={() => setDataOpen(true)}>
-              <Icon name="database" /><span className="rail-label">数据管理</span>
-            </button>
-          </div>
+          <button className="btn btn-ghost settings-entry" title="设置" aria-label="设置" disabled={!!editor || !!request || sketching} onClick={() => setSettingsOpen(true)}>
+            <Icon name="settings" /><span className="rail-label">设置</span>
+          </button>
           {invalidCount > 0 && <span role="status" className="data-error">{invalidCount} 条旧记录格式异常</span>}
         </div>
         <input
@@ -178,21 +246,21 @@ export default function App() {
             const f = e.target.files?.[0]
             if (f) {
               setDataFile(f)
-              setDataOpen(true)
+              setSettingsOpen(true)
             }
             e.target.value = ''
           }}
         />
       </header>
 
-      <main className="page">
+      <main className="page" {...(settingsOpen ? { inert: '' } as Record<string, string> : {})} aria-hidden={settingsOpen || undefined}>
         <GlobalSearch key={active + location.pathname + location.search} events={events}
           initialQuery={params.get('q') ?? ''} disabled={!!request} />
         <Routes>
           <Route
             path="/"
             element={
-              <MapPage scope={active} onSketchChange={setSketching}
+              <MapPage scope={scopeKey} onSketchChange={setSketching}
                 controlsHost={controlsHost}
                 events={events}
                 annotations={annotations}
@@ -210,7 +278,7 @@ export default function App() {
           />
           <Route
             path="/explorer"
-            element={<ExplorerPage key={active + location.search} events={events} query={params.get('q') ?? ''} initialId={params.get('event')} onEdit={(ev) => openEditor(ev)} />}
+            element={<ExplorerPage key={scopeKey + location.search} events={events} query={params.get('q') ?? ''} initialId={params.get('event')} onEdit={(ev) => openEditor(ev)} />}
           />
         </Routes>
       </main>
@@ -227,16 +295,19 @@ export default function App() {
       )}
       {editor?.kind === 'annotation' && <AnnotationEditor mark={editor.mark} existing={editor.existing}
         hidden={!!request} onPick={requestDrawing} onClose={() => setEditor(null)} />}
-      {manageBooks && <BookManager marks={allMarks} select={selectBook} close={() => setManageBooks(false)} />}
-      {dataOpen && (
-        <DataManager
+      {settingsOpen && (
+        <Settings
           events={events}
-          annotationCount={annotations.length}
+          annotations={annotations}
+          allEvents={allEvents}
+          allMarks={allMarks}
+          selectBook={selectBook}
+          initialTab={dataFile ? 'data' : 'general'}
           file={dataFile}
           backupError={backupError}
           onChooseFile={() => fileRef.current?.click()}
           onClose={() => {
-            setDataOpen(false)
+            setSettingsOpen(false)
             setDataFile(null)
           }}
         />

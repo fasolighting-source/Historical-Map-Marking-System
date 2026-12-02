@@ -4,6 +4,8 @@ import type { CalendarDay, CalendarRange, TimeSelection } from '../../models/typ
 import { calendarDay, dateInputText, dayNumber, parseCalendarInput } from '../../services/calendar'
 import { dateWindow, formatCurrentTime } from '../../services/dateService'
 import { centeredRange, timelineTicks, type DayRange } from '../../services/timelineScale'
+import { fitTimelinePeriod, projectTimelineSelection, railDayAt } from '../../services/timelineSelection'
+import './LiquidTimeline.css'
 
 interface TimelineProps {
   value: CalendarDay
@@ -16,10 +18,11 @@ interface TimelineProps {
 
 export default function Timeline({ value, extent, onChange, selection, period, onSelectionChange }: TimelineProps) {
   const index = dayNumber(value)
-  const [range, setRange] = useState<DayRange>(() => ({
-    min: dayNumber({ year: value.year, month: 1, day: 1 }),
-    max: dayNumber({ year: value.year, month: 12, day: 31 }),
-  }))
+  const selectedRange = { min: dayNumber(period.start), max: dayNumber(period.end) }
+  const [range, setRange] = useState<DayRange>(() => {
+    const year = { min: dayNumber({ year: value.year, month: 1, day: 1 }), max: dayNumber({ year: value.year, month: 12, day: 31 }) }
+    return selection.mode === 'period' ? fitTimelinePeriod(year, selectedRange) : year
+  })
   const [jump, setJump] = useState('')
   const [rangeOpen, setRangeOpen] = useState(false)
   const [start, setStart] = useState('')
@@ -27,11 +30,20 @@ export default function Timeline({ value, extent, onChange, selection, period, o
   const [error, setError] = useState('')
   const [yearsText, setYearsText] = useState(String(selection.years))
   const track = useRef<HTMLDivElement>(null)
+  const slider = useRef<HTMLInputElement>(null)
+  const lens = useRef<HTMLDivElement>(null)
+  const sliderDrag = useRef<{ id: number; x: number; day: number; range: DayRange; width: number } | null>(null)
+  const [sliding, setSliding] = useState(false)
   const [width, setWidth] = useState(700)
   const drag = useRef<{ id: number; x: number; day: number; range: DayRange } | null>(null)
   const dragged = useRef(false)
 
   useEffect(() => { setYearsText(String(selection.years)) }, [selection.years])
+
+  useEffect(() => {
+    if (selection.mode === 'period') setRange(previous => fitTimelinePeriod(previous, selectedRange))
+    // Date movement and manual zoom must not repeatedly refit the observation window.
+  }, [selection.mode, selection.years])
 
   useEffect(() => {
     setRange((prev) => index < prev.min || index > prev.max ? centeredRange(index, prev.max - prev.min) : prev)
@@ -81,8 +93,11 @@ export default function Timeline({ value, extent, onChange, selection, period, o
 
   const ticks = timelineTicks(range, width)
   const span = range.max - range.min
+  const projection = projectTimelineSelection(range, selectedRange, index)
+  const periodMode = selection.mode === 'period'
+  const selectionText = periodMode ? `中心 ${formatCurrentTime(value)}，${formatCurrentTime(period.start)} 至 ${formatCurrentTime(period.end)}` : formatCurrentTime(value)
   return (
-    <section className="timeline" aria-label="历史时间轴">
+    <section className="timeline timeline-with-glass" aria-label="历史时间轴">
       <div className="timeline-controls">
         <div className="timeline-title"><Icon name="time" /><h2>历史时间轴</h2></div>
         <div className="date-navigation">
@@ -158,14 +173,58 @@ export default function Timeline({ value, extent, onChange, selection, period, o
       )}
       {error && <p role="alert" className="data-error">{error}</p>}
       <div className="timeline-track" ref={track} title="拖动滑条选择日期，拖动刻度平移，滚轮缩放">
-        <input type="range" min={range.min} max={range.max} step={1} value={index} disabled={!span}
-          aria-label="时间轴日期" aria-valuetext={formatCurrentTime(value)}
+        <div className={'timeline-lens-surface' + (sliding ? ' is-sliding' : '')}
+          data-view-min={range.min} data-view-max={range.max} data-dragging={sliding}
+          onPointerDown={event => {
+            if (event.button !== 0 || !event.isPrimary || !span) return
+            event.preventDefault()
+            slider.current?.focus({ preventScroll: true })
+            const rect = event.currentTarget.getBoundingClientRect()
+            if (!rect.width) return
+            const grabbedLens = (event.target as Element).closest('.timeline-glass-lens')
+            const day = grabbedLens ? index : railDayAt((event.clientX - rect.left) / rect.width, range)
+            sliderDrag.current = { id: event.pointerId, x: event.clientX, day, range, width: rect.width }
+            event.currentTarget.setPointerCapture(event.pointerId)
+            setSliding(true)
+            if (!grabbedLens) onChange(calendarDay(day))
+          }}
+          onPointerMove={event => {
+            const glass = lens.current
+            if (glass) {
+              const rect = glass.getBoundingClientRect()
+              glass.style.setProperty('--liquid-focus', `${Math.max(0, Math.min(100, (event.clientX - rect.left) / Math.max(1, rect.width) * 100))}%`)
+            }
+            const start = sliderDrag.current
+            if (!start || start.id !== event.pointerId || !start.width) return
+            const next = Math.max(start.range.min, Math.min(start.range.max,
+              start.day + Math.round((event.clientX - start.x) / start.width * (start.range.max - start.range.min))))
+            onChange(calendarDay(next))
+          }}
+          onPointerUp={event => {
+            if (sliderDrag.current?.id !== event.pointerId) return
+            sliderDrag.current = null; setSliding(false)
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+          }}
+          onPointerCancel={() => { sliderDrag.current = null; setSliding(false) }}
+          onLostPointerCapture={() => { sliderDrag.current = null; setSliding(false) }}>
+          <div className="timeline-glass-rail" aria-hidden="true" />
+          <input ref={slider} className="timeline-date-input" type="range" min={range.min} max={range.max} step={1} value={index} disabled={!span}
+          aria-label="时间轴日期" aria-valuetext={selectionText}
           onKeyDown={(e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
             e.preventDefault()
             onChange(calendarDay(index + (e.key === 'ArrowRight' ? 1 : -1)))
           }}
           onChange={(e) => onChange(calendarDay(e.target.valueAsNumber))} />
+          <div ref={lens} className={'timeline-glass-lens ' + (periodMode ? 'timeline-glass-period' : 'timeline-glass-point')}
+            aria-hidden="true" data-mode={selection.mode} data-start={selectedRange.min} data-end={selectedRange.max}
+            data-clipped-start={periodMode && projection.clippedStart} data-clipped-end={periodMode && projection.clippedEnd}
+            style={periodMode ? { left: `${projection.start}%`, width: `${projection.end - projection.start}%`, visibility: projection.visible ? undefined : 'hidden' }
+              : { left: `${projection.point}%` }}>
+            <span className="timeline-glass-caustic" />
+            {periodMode && <><span className="timeline-glass-edge edge-start" /><span className="timeline-glass-edge edge-end" /></>}
+          </div>
+        </div>
         <div className="ticks"
           onPointerDown={(e) => {
             if (e.button !== 0 || !e.isPrimary) return

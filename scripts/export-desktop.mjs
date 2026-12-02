@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { build as buildRenderer } from 'vite'
 import builder from 'electron-builder'
-import { assertExportBoundary, desktopExportPaths, finalizeDesktopExport } from './export-layout.mjs'
+import { assertExportBoundary, desktopExportPaths, finalizeDesktopExport, recoverDesktopExport, programPermissionTargets } from './export-layout.mjs'
 import { ensureMap } from './map-assets.mjs'
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -24,7 +24,7 @@ function run(executable, args) {
   })
 }
 
-await assertExportBoundary(paths)
+await recoverDesktopExport(paths)
 await ensureMap(projectRoot)
 await run(process.execPath, [path.join(projectRoot, 'node_modules/typescript/bin/tsc'), '--noEmit'])
 await buildRenderer({ root: projectRoot, mode: 'desktop' })
@@ -41,7 +41,9 @@ if (process.platform === 'win32') {
   await assertExportBoundary(paths)
   // Workspace-specific ACLs must still allow Electron's sandbox to read its
   // program files. Grant read/execute only, confined to the exported program.
-  await run('icacls.exe', [paths.portableDirectory, '/grant', '*S-1-15-2-1:(OI)(CI)(RX)', '/T', '/Q'])
+  for (const target of await programPermissionTargets(paths)) {
+    await run('icacls.exe', [target.filename, '/grant', target.directory ? '*S-1-15-2-1:(OI)(CI)(RX)' : '*S-1-15-2-1:(RX)', ...(target.directory ? ['/T'] : []), '/Q'])
+  }
 }
 console.log(`\n免安装版：${paths.portableDirectory}`)
 if (!directoryOnly) console.log(`安装包：${path.join(paths.installerDirectory, `历史地图标记系统-${manifest.version}-安装.exe`)}`)

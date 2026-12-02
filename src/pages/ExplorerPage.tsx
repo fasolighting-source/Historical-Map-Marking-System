@@ -1,5 +1,5 @@
 import { BookName, BookSelect } from '../components/Notebooks'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { HistoricalEvent } from '../models/types'
 import { categoryLabel, categoryColor, CATEGORIES, CATEGORY_LABELS } from '../models/types'
@@ -70,6 +70,15 @@ export default function ExplorerPage({ events, onEdit, query, initialId }: Explo
     for (const e of events) for (const t of e.tags) count.set(t, (count.get(t) ?? 0) + 1)
     return [...count.entries()].sort((a, b) => b[1] - a[1]).map(([t]) => t)
   }, [events])
+
+  useEffect(() => {
+    if (filter.type === 'tag' && !tags.includes(filter.value)) setFilter({ type: 'all' })
+    setSelection(previous => {
+      const next = new Set([...previous].filter(id => events.some(event => event.id === id)))
+      return next.size === previous.size ? previous : next
+    })
+    if (selectedId && !events.some(event => event.id === selectedId)) setSelectedId(null)
+  }, [events, tags, filter, selectedId])
 
   const visible = useMemo(() => {
     let list = searchEvents(events, query)

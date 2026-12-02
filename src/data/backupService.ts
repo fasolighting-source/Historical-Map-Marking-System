@@ -1,5 +1,6 @@
 import { db, type BackupSnapshot } from './database'
 import type { HistoricalEvent, MapAnnotation, Notebook } from '../models/types'
+import { normalizeNotebooks } from '../services/notebookTree'
 
 export const AUTO_BACKUP_INTERVAL = 24 * 60 * 60 * 1000
 export const AUTO_BACKUP_LIMIT = 7
@@ -54,7 +55,10 @@ export async function restoreRecords(events: HistoricalEvent[], annotations: Map
       await db.events.clear()
       await db.annotations.clear()
       await db.notebooks.clear()
-      await db.notebooks.bulkAdd(notebooks)
+      const directory = normalizeNotebooks(notebooks)
+      const ids = new Set(directory.map(book => book.id))
+      if ([...events, ...annotations ?? []].some(row => !row.notebookId || !ids.has(row.notebookId))) throw new Error('备份资料缺少有效的所属记事本')
+      await db.notebooks.bulkAdd(directory)
     }
     // bulkAdd rejects collisions with another book, rolling back the entire operation.
     await db.events.bulkAdd(events.map(row => ({ ...row, notebookId: target ?? row.notebookId })))

@@ -103,6 +103,10 @@ export default function MapPage({ scope, onSketchChange, controlsHost, events, a
     events.filter((event) => event.locations.length > 0 || event.drawings?.length),
   ] as const, [events])
 
+  useEffect(() => {
+    if (filters.tag && !tags.includes(filters.tag)) setFilters(previous => ({ ...previous, tag: '' }))
+  }, [tags, filters.tag])
+
   const locateEvent = useCallback((event: HistoricalEvent) => {
     const location = event.drawings?.[0]?.points[0] ?? event.locations[0]
     if (!location) return

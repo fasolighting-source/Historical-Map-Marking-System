@@ -4,29 +4,37 @@ import { restoreRecords, saveRecoveryPoint } from './backupService'
 import type { HistoricalEvent, MapAnnotation, Notebook } from '../models/types'
 import { isRecord, readStoredEvent, validateAnnotation, validateEvent } from '../models/eventValidation'
 import type { Table } from 'dexie'
+import { normalizeNotebooks, notebookScope } from '../services/notebookTree'
 
 export { validateEvent } from '../models/eventValidation'
 
 const APP_KEY = 'historical-map'
-export function serializeBackup(events: HistoricalEvent[], exportedAt = new Date().toISOString(), annotations?: MapAnnotation[], notebooks?: Notebook[], scope: "all" | "single" = "all"): string {
+export type BackupScope = 'all' | 'single' | 'subtree'
+export function serializeBackup(events: HistoricalEvent[], exportedAt = new Date().toISOString(), annotations?: MapAnnotation[], notebooks?: Notebook[], scope: BackupScope = 'all', rootId?: string): string {
   return JSON.stringify({
     app: APP_KEY,
-    version: notebooks ? 3 : annotations === undefined ? 1 : 2,
-    ...(notebooks && { notebooks, scope }),
+    version: notebooks ? 4 : annotations === undefined ? 1 : 2,
+    ...(notebooks && { notebooks: normalizeNotebooks(notebooks), scope, ...(scope === 'subtree' && { rootId }) }),
     exportedAt,
     events: events.map((event) => readStoredEvent(event) ?? event),
-    annotations,
+    annotations: notebooks ? annotations ?? [] : annotations,
   }, null, 2)
 }
 
-export async function exportAll(target?: string): Promise<string> {
+export async function exportAll(target?: string, mode: 'single' | 'subtree' = 'subtree'): Promise<string> {
   return db.transaction('r', db.events, db.annotations, db.notebooks, async () => {
-    const [events, annotations, notebooks] = await Promise.all([
-      target ? db.events.where('notebookId').equals(target).toArray() : db.events.toArray(),
-      target ? db.annotations.where('notebookId').equals(target).toArray() : db.annotations.toArray(),
-      target ? db.notebooks.where('id').equals(target).toArray() : db.notebooks.toArray(),
+    const directory = normalizeNotebooks(await db.notebooks.toArray())
+    if (target && !directory.some(book => book.id === target)) throw new Error('所选记事本已不存在')
+    const scope = target ? mode === 'single' ? new Set([target]) : notebookScope(directory, target) : new Set(directory.map(b => b.id))
+    const [events, annotations] = await Promise.all([
+      target ? db.events.where('notebookId').anyOf([...scope]).toArray() : db.events.toArray(),
+      target ? db.annotations.where('notebookId').anyOf([...scope]).toArray() : db.annotations.toArray(),
     ])
-    return serializeBackup(events, undefined, annotations, notebooks, target ? 'single' : 'all')
+    const notebooks = directory.filter(book => scope.has(book.id)).map(book => {
+      const { parentId, ...rest } = book
+      return parentId && scope.has(parentId) ? book : rest
+    })
+    return serializeBackup(events, undefined, annotations, notebooks, target ? mode : 'all', target)
   })
 }
 
@@ -50,7 +58,8 @@ export interface ParsedEventFile {
   duplicates: number
   locationWarnings?: string[]
   notebooks?: Notebook[]
-  scope?: "single" | "all"
+  scope?: BackupScope
+  rootId?: string
   isBackup: boolean
 }
 
@@ -81,29 +90,27 @@ export function parseEventFile(text: string): ParsedEventFile {
   }
   if (backup && (
     (backup.app !== undefined && backup.app !== APP_KEY)
-    || (backup.version !== undefined && backup.version !== 1 && backup.version !== 2 && backup.version !== 3)
+    || (backup.version !== undefined && ![1,2,3,4].some(version => version === backup.version))
   )) {
     throw new Error('备份的应用标识或版本不受支持')
   }
 
   let notebooks: Notebook[] | undefined
-  if (backup?.version === 3) {
+  if (backup?.version === 3 || backup?.version === 4) {
     if (backup.app !== APP_KEY || !Array.isArray(backup.notebooks) || !backup.notebooks.length
-      || !['single','all'].includes(String(backup.scope)) || (backup.scope === 'single' && backup.notebooks.length !== 1)
+      || !(backup.version === 4 ? ['single','all','subtree'] : ['single','all']).includes(String(backup.scope)) || (backup.scope === 'single' && backup.notebooks.length !== 1)
       || !Array.isArray(backup.annotations)) throw new Error('备份版本不受支持或记事本目录不完整')
-    const ids = new Set<string>(), names = new Set<string>()
-    notebooks = backup.notebooks.map((book: unknown) => {
-      if (!isRecord(book) || typeof book.id !== 'string' || !book.id.trim() || typeof book.name !== 'string'
-        || !book.name.trim() || book.name === '总记事本' || ids.has(book.id) || names.has(book.name.trim())) throw new Error('记事本目录无效或重复')
-      ids.add(book.id); names.add(book.name.trim())
-      return { id: book.id, name: book.name.trim() }
-    })
+    notebooks = normalizeNotebooks(backup.notebooks.map((book: unknown) => backup.version === 3 && isRecord(book) ? { id: book.id, name: book.name } : book))
+    const ids = new Set(notebooks.map(book => book.id))
+    if (backup.scope === 'subtree' && (typeof backup.rootId !== 'string' || !ids.has(backup.rootId)
+      || notebooks.filter(book => !book.parentId).length !== 1 || notebooks.find(book => book.id === backup.rootId)?.parentId
+      || notebookScope(notebooks, backup.rootId).size !== notebooks.length)) throw new Error('子树备份的根记事本或目录不完整')
     if ([...rawEvents, ...backup.annotations].some(row => !isRecord(row) || typeof row.notebookId !== 'string' || !ids.has(row.notebookId))) throw new Error('有记录缺少有效的所属记事本')
   }
   if ((backup?.version === 2 || backup?.annotations !== undefined) && !Array.isArray(backup?.annotations)) {
     throw new Error('数据格式不正确：缺少有效的 annotations 标记数组')
   }
-  const isBackup = backup?.app === APP_KEY && (backup.version === 1 || backup.version === 2 || backup.version === 3)
+  const isBackup = backup?.app === APP_KEY && [1,2,3,4].some(version => version === backup.version)
   const locationWarnings: string[] = []
   const candidates = rawEvents.map((row: unknown, index: number) => {
     const title = isRecord(row) && typeof row.title === 'string' ? row.title : `第 ${index + 1} 条`
@@ -129,7 +136,7 @@ export function parseEventFile(text: string): ParsedEventFile {
     invalid: events.invalid + (marks?.invalid ?? 0),
     duplicates: events.duplicates + (marks?.duplicates ?? 0),
     ...(locationWarnings.length && { locationWarnings }),
-    ...(notebooks && { notebooks, scope: backup!.scope as "all" | "single" }),
+    ...(notebooks && { notebooks, scope: backup!.scope as BackupScope, ...(backup!.scope === 'subtree' && { rootId: backup!.rootId as string }) }),
     isBackup,
   }
 }
@@ -176,17 +183,35 @@ async function matchFile(file: ParsedEventFile) {
 }
 
 export async function inspectImport(file: ParsedEventFile): Promise<ImportConflict[]> {
+  await mergedDirectory(file)
   return (await matchFile(file)).conflicts
+}
+
+/** Existing notebook IDs retain their local name and parent. New directories must be unambiguous. */
+async function mergedDirectory(file: ParsedEventFile) {
+  const local = await db.notebooks.toArray(), byId = new Map(local.map(book => [book.id, book]))
+  return normalizeNotebooks([...local, ...(file.notebooks ?? []).filter(book => !byId.has(book.id))])
+}
+
+export async function prepareSubtreeImport(file: ParsedEventFile, parent?: string): Promise<ParsedEventFile> {
+  if (file.scope !== 'subtree' || !file.rootId || !file.notebooks) throw new Error('需要有效的子树资料文件')
+  const local = await db.notebooks.toArray(), byId = new Map(local.map(book => [book.id, book]))
+  if (parent && !byId.has(parent)) throw new Error('请选择有效的挂接记事本')
+  const notebooks = file.notebooks.map(book => byId.get(book.id) ?? (book.id === file.rootId ? { ...book, parentId: parent } : book))
+  const prepared = { ...file, notebooks }
+  await mergedDirectory(prepared)
+  return prepared
 }
 
 /** 默认保留已有 ID。替换必须提供用户预览过的冲突列表。 */
 export async function mergeImport(file: ParsedEventFile, reviewedConflicts?: ImportConflict[]) {
   return db.transaction('rw', db.events, db.annotations, db.backups, db.notebooks, async () => {
+    const directory = await mergedDirectory(file)
     for (const book of file.notebooks ?? []) {
       if (!await db.notebooks.get(book.id)) await db.notebooks.add(book)
     }
     for (const id of new Set([...file.events,...file.annotations ?? []].map(row => row.notebookId))) {
-      if (!id || !await db.notebooks.get(id)) throw new Error('请选择有效的目标记事本')
+      if (!id || !directory.some(book => book.id === id)) throw new Error('请选择有效的目标记事本')
     }
     const { events, annotations, conflicts } = await matchFile(file)
     if (reviewedConflicts && JSON.stringify(reviewedConflicts) !== JSON.stringify(conflicts)) {
@@ -214,6 +239,7 @@ export async function mergeImport(file: ParsedEventFile, reviewedConflicts?: Imp
 }
 
 export async function restoreImport(file: ParsedEventFile, target?: string): Promise<number> {
+  if (file.scope === 'subtree') throw new Error('子树资料请使用合并导入；完整恢复请使用 ZIP 备份')
   if (!file.isBackup) throw new Error('完整恢复需要本系统导出的 JSON 备份')
   if (file.invalid > 0 || file.duplicates > 0) {
     throw new Error('备份含无效或重复记录，请修正文件后再执行完整恢复')

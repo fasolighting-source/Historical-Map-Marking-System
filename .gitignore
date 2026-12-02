@@ -137,3 +137,12 @@ dist
 
 # The complete map is generated from the tracked map-data/world_z8 parts.
 /public/*.pmtiles
+
+# Local desktop profiles and migration/backup data are never source files.
+/data/
+/.dev-data/
+
+# Profile instance guards and full-restore jobs can contain personal rollback data.
+/.*.instance-lock/
+/.history-full-*/
+/.*.full-restore.json*
